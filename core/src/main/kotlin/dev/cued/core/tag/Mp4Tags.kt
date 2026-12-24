@@ -101,6 +101,21 @@ object Mp4Tags {
         }
     }
 
+    /** The comment tag (where CUEd keeps a download's link), or null when there is none or the file cannot be read. */
+    fun comment(file: File): String? = runCatching {
+        RandomAccessFile(file, "r").use { raf ->
+            val moov = topLevel(raf).firstOrNull { it.type == "moov" && it.size <= (64L shl 20) } ?: return null
+            val d = ByteArray(moov.size.toInt()); raf.seek(moov.offset); raf.readFully(d)
+            var from = moov.headerSize; var to = d.size
+            for (name in listOf("udta", "meta", "ilst", "©cmt", "data")) {
+                val b = children(d, from, to).firstOrNull { it.type == name } ?: return null
+                from = b.offset.toInt() + b.headerSize + if (name == "meta") 4 else 0
+                to = b.end.toInt()
+            }
+            String(d, from + 8, to - from - 8, Charsets.UTF_8).ifBlank { null }
+        }
+    }.getOrNull()
+
     private fun shiftOffsets(data: ByteArray, from: Int, to: Int, delta: Long) {
         for (b in children(data, from, to)) {
             val o = b.offset.toInt()

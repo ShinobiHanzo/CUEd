@@ -78,6 +78,18 @@ object SourceLinks {
         }
     }
 
+    /**
+     * One key per track however its link is written, for spotting the same source
+     * twice: "yt:<video id>" or "spotify:<track id>". Null for searches,
+     * collections and other platforms.
+     */
+    fun trackKey(source: String?): String? {
+        val url = extractUrl(source?.trim() ?: return null) ?: return null
+        Regex("""(?:open\.spotify\.com/(?:intl-[A-Za-z]+/)?track/|^spotify:track:)([A-Za-z0-9]+)""").find(url)?.let { return "spotify:" + it.groupValues[1] }
+        if (!Regex("""^https?://(?:[a-z]+\.)?(?:youtube\.com|youtu\.be)/""", RegexOption.IGNORE_CASE).containsMatchIn(url)) return null
+        return Regex("""(?:[?&]v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])""").find(url)?.let { "yt:" + it.groupValues[1] }
+    }
+
     private fun typeOf(s: String?): LinkType = when (s) {
         "track" -> LinkType.TRACK; "album" -> LinkType.ALBUM; "playlist" -> LinkType.PLAYLIST; "artist" -> LinkType.ARTIST; else -> LinkType.UNKNOWN
     }

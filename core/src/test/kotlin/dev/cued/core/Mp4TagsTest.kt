@@ -83,6 +83,16 @@ class Mp4TagsTest {
         }
     }
 
+    @Test fun readsBackTheCommentItWrote() {
+        val input = File.createTempFile("mp4in", ".m4a"); val output = File.createTempFile("mp4out", ".m4a")
+        input.writeBytes(box("ftyp", "M4A ".toByteArray()) + box("mdat", ByteArray(500)) + moov(stco(24)))
+        assertEquals(null, Mp4Tags.comment(input))
+        Mp4Tags.write(input, output, Mp4Tags.Tags(title = "inshallah", comment = "https://music.youtube.com/watch?v=vx6p53IIcxU"))
+        assertEquals("https://music.youtube.com/watch?v=vx6p53IIcxU", Mp4Tags.comment(output))
+        input.writeBytes(ByteArray(40) { 7 })
+        assertEquals(null, Mp4Tags.comment(input))
+    }
+
     @Test fun fragmentedIsRefused() {
         val f = File.createTempFile("mp4frag", ".m4a")
         f.writeBytes(box("ftyp", ByteArray(8)) + box("moov", box("mvhd", ByteArray(20)), box("mvex", ByteArray(8))) + box("moof", ByteArray(8)) + box("mdat", ByteArray(8)))

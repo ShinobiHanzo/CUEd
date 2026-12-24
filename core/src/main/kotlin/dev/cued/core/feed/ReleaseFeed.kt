@@ -1,6 +1,7 @@
 package dev.cued.core.feed
 
 import dev.cued.core.download.Matcher
+import dev.cued.core.download.Recording
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -101,10 +102,16 @@ object ReleaseFeed {
         else -> null
     }
 
-    /** Same song? Title words must largely agree and the artist must match; feat. tags and "(Remastered)" do not matter. */
+    /**
+     * Same song? Title words must largely agree and the artist must match; feat. tags and
+     * "(Remastered)" do not matter. A live take, remix or edit only matches that same version.
+     */
     fun sameTrack(title: String, artist: String, otherTitle: String, otherArtist: String): Boolean {
         val a = Matcher.normalize(artist); val b = Matcher.normalize(otherArtist)
-        val artistOk = a == b || a.contains(b) || b.contains(a)
-        return artistOk && Matcher.similarity(title, otherTitle) >= 0.6f
+        val artistOk = Recording.sameArtist(artist, otherArtist) || (a.isNotEmpty() && b.isNotEmpty() && (a.contains(b) || b.contains(a)))
+        if (!artistOk) return false
+        if (Recording.titleKey(title) == Recording.titleKey(otherTitle)) return true
+        if (Recording.versionWords(title).isNotEmpty() || Recording.versionWords(otherTitle).isNotEmpty()) return false
+        return Matcher.similarity(title, otherTitle) >= 0.6f
     }
 }

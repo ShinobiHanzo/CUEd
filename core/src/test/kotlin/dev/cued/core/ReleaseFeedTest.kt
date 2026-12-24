@@ -69,6 +69,18 @@ class ReleaseFeedTest {
         assertFalse(ReleaseFeed.sameTrack("Around the World", "Daft Punk", "Around the World", "ATC"))
     }
 
+    @Test fun sameTrackKeepsOtherVersionsApart() {
+        assertFalse(ReleaseFeed.sameTrack("Around the World", "Daft Punk", "Around the World (Live)", "Daft Punk"))
+        assertFalse(ReleaseFeed.sameTrack("One More Time", "Daft Punk", "One More Time (Remix)", "Daft Punk"))
+        assertFalse(ReleaseFeed.sameTrack("Around the World (Alpha Remix)", "Daft Punk", "Around the World (Beta Remix)", "Daft Punk"))
+        assertTrue(ReleaseFeed.sameTrack("Shake It Loose - Shameless Remix", "Dolphin Boy", "Shake It Loose (Shameless Remix)", "Dolphin Boy"))
+    }
+
+    @Test fun sameTrackDoesNotTreatASymbolNameAsAnyArtist() {
+        assertFalse(ReleaseFeed.sameTrack("Vultures", "¥$", "Vultures", "Adele"))
+        assertTrue(ReleaseFeed.sameTrack("Vultures", "¥$", "Vultures", "¥$"))
+    }
+
     @Test fun spotifyPicksNeedAnExactNameAndMapTypes() {
         val c = listOf(ReleaseFeed.NamedCandidate("a", "Bonobo", 70), ReleaseFeed.NamedCandidate("b", "Bonobo", 20), ReleaseFeed.NamedCandidate("c", "Bonobo Tribute", 90))
         assertEquals("a", ReleaseFeed.pickByName("bonobo", c)?.id)

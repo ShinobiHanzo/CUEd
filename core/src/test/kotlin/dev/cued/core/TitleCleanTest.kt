@@ -13,6 +13,12 @@ class TitleCleanTest {
         assertEquals("Song", TitleClean.clean("Song (Remastered 2011)"))
     }
 
+    @Test fun keepsWhatNamesAnotherVersion() {
+        assertEquals("Song (Extended Mix)", TitleClean.clean("Song (Extended Mix) (Official Audio)"))
+        assertEquals("Song (Radio Edit)", TitleClean.clean("Song (Radio Edit)"))
+        assertEquals("Song (Clean)", TitleClean.clean("Song (Clean) [HD]"))
+    }
+
     @Test fun splitsArtistDashTitle() {
         val s = TitleClean.split("Nickelback - How You Remind Me (Official Video)")
         assertEquals("How You Remind Me", s.title); assertEquals("Nickelback", s.artist)

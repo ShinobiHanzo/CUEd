@@ -3,12 +3,13 @@ package dev.cued.core.download
 /**
  * Turns a YouTube video title into something a tag can hold: "Artist - Song
  * (Official Video) [HD]" → title "Song", artist "Artist". Pure string rules.
+ * "(Extended Mix)", "(Radio Edit)" and "(Clean)" stay: they name another version.
  */
 object TitleClean {
     data class Split(val title: String, val artist: String?)
 
     private val NOISE = Regex(
-        """\s*[\(\[【]\s*(?:official\s*(?:music\s*)?(?:video|audio|visuali[sz]er|lyric(?:s)?\s*video)?|lyrics?(?:\s*video)?|audio|hd|hq|4k|1080p|720p|music\s*video|visuali[sz]er|explicit|clean|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|full\s*album|free\s*download|extended\s*mix|radio\s*edit)\s*[\)\]】]""",
+        """\s*[\(\[【]\s*(?:official\s*(?:music\s*)?(?:video|audio|visuali[sz]er|lyric(?:s)?\s*video)?|lyrics?(?:\s*video)?|audio|hd|hq|4k|1080p|720p|music\s*video|visuali[sz]er|explicit|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|full\s*album|free\s*download)\s*[\)\]】]""",
         RegexOption.IGNORE_CASE,
     )
     private val TRAIL = Regex("""\s*(?:\|.*|//.*|\s-\s*official.*|\s-\s*lyrics?.*|\s-\s*(?:hd|hq|4k)\b.*)$""", RegexOption.IGNORE_CASE)

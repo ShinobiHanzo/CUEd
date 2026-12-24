@@ -56,6 +56,13 @@ class Id3v2Test {
         assertEquals(tags.lyrics, Id3Lyrics.read(ByteArrayInputStream(mp3)))
     }
 
+    @Test fun readsBackTheCommentItWrote() {
+        assertEquals("https://open.spotify.com/track/x", Id3v2.comment(ByteArrayInputStream(Id3v2.build(tags) + ByteArray(50))))
+        assertEquals(null, Id3v2.comment(ByteArrayInputStream(Id3v2.build(tags.copy(comment = null)))))
+        assertEquals(null, Id3v2.comment(ByteArrayInputStream(ByteArray(50) { 3 })))
+        assertEquals(null, Id3v2.comment(ByteArrayInputStream(ByteArray(4))))
+    }
+
     @Test fun prependStripsAnOldTag() {
         val old = Id3v2.build(Id3v2.Tags(title = "old"))
         val audio = ByteArray(5000) { (it % 251).toByte() }

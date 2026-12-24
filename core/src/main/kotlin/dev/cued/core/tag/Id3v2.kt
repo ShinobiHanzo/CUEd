@@ -58,6 +58,30 @@ object Id3v2 {
         return 10 + size + if (footer) 10 else 0
     }
 
+    /** The comment frame as [build] writes it (UTF-16, ID3v2.3), where CUEd keeps a download's link; null when there is none. */
+    fun comment(input: InputStream): String? = runCatching {
+        val head = readUpTo(input, 10)
+        val size = existingTagSize(head) - 10
+        if (size <= 0 || size > 32 shl 20 || head[3].toInt() != 3) return null
+        val d = readUpTo(input, size)
+        var p = 0
+        while (p + 10 <= d.size && d[p] != 0.toByte()) {
+            val n = ((d[p + 4].toInt() and 0xff) shl 24) or ((d[p + 5].toInt() and 0xff) shl 16) or ((d[p + 6].toInt() and 0xff) shl 8) or (d[p + 7].toInt() and 0xff)
+            if (n < 0 || p + 10 + n > d.size) return null
+            // encoding, language, empty description (BOM + terminator), BOM, text, terminator
+            if (String(d, p, 4, Charsets.ISO_8859_1) == "COMM" && n > 12 && d[p + 10].toInt() == 1)
+                return String(d, p + 20, n - 12, Charsets.UTF_16LE).ifBlank { null }
+            p += 10 + n
+        }
+        null
+    }.getOrNull()
+
+    private fun readUpTo(input: InputStream, n: Int): ByteArray { // InputStream.readNBytes needs Android 13
+        val b = ByteArray(n); var got = 0
+        while (got < n) { val r = input.read(b, got, n - got); if (r < 0) break; got += r }
+        return b.copyOf(got)
+    }
+
     /** Writes [tag] followed by the audio from [input] with any existing ID3v2 tag stripped. */
     fun prepend(tag: ByteArray, input: InputStream, output: OutputStream) {
         val head = ByteArray(10)
