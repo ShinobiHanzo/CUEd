@@ -10,10 +10,12 @@ import dev.cued.app.data.db.FeedArtistEntity
 import dev.cued.app.data.db.ReleaseEntity
 import dev.cued.app.data.db.ReleaseTrackEntity
 import dev.cued.app.data.db.TrackEntity
+import dev.cued.app.download.DownloadManager.Companion.asRequest
 import dev.cued.app.download.native.SpotifyClient
 import dev.cued.app.download.native.YouTubeSource
 import dev.cued.app.genre.MusicBrainzClient
 import dev.cued.app.util.DebugLog
+import dev.cued.core.download.Duplicates
 import dev.cued.core.download.Matcher
 import dev.cued.core.feed.ReleaseFeed
 import dev.cued.core.library.Discography
@@ -292,9 +294,10 @@ class FeedRepository(private val graph: Graph) {
      * library track it produced; null when it failed, or after two hours.
      */
     suspend fun awaitDownloaded(source: String, t: ReleaseTrackEntity): TrackEntity? {
-        val src = SourceLinks.canonical(source)
+        // Matched as a request, not by its text: play and then download queue one job, under whichever source came first.
+        val ask = Duplicates.Request(SourceLinks.canonical(source), t.title, t.artist)
         val job = withTimeoutOrNull(2 * 60 * 60 * 1000L) {
-            graph.downloads.jobs.mapNotNull { jobs -> jobs.firstOrNull { it.source == src && (it.status == "DONE" || it.status == "FAILED") } }.first()
+            graph.downloads.jobs.mapNotNull { jobs -> jobs.filter { Duplicates.sameRequest(ask, it.asRequest()) }.takeIf { mine -> mine.none { it.status == "QUEUED" || it.status == "RUNNING" } }?.firstOrNull() }.first()
         } ?: return null
         if (job.status != "DONE") return null
         return db.tracks().addedSince(job.createdAt - 60_000L).firstOrNull { it.kind == TrackEntity.KIND_MUSIC && ReleaseFeed.sameTrack(t.title, t.artist, it.title, it.artist) }

@@ -22,6 +22,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -63,6 +64,7 @@ fun LibraryScreen(
     onOpenGenre: (String) -> Unit,
     onOpenArtist: (String) -> Unit = {},
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
+    onCheckNames: () -> Unit = {},
 ) {
     val query by vm.query.collectAsState()
     var tab by rememberSaveable { mutableStateOf(0) }
@@ -82,7 +84,7 @@ fun LibraryScreen(
         when (tab) {
             0 -> ArtistsTab(index, query, onOpenArtist)
             1 -> AlbumsTab(index, query, onOpenAlbum)
-            2 -> TracksTab(vm, playingId, onPlay, onTrackMore)
+            2 -> TracksTab(vm, playingId, onPlay, onTrackMore, onCheckNames)
             else -> GenresTab(vm, query, onOpenGenre)
         }
     }
@@ -123,11 +125,11 @@ private fun AlbumsTab(index: Discography.Index<TrackEntity>, query: String, onOp
 }
 
 @Composable
-private fun TracksTab(vm: LibraryViewModel, playingId: Long?, onPlay: (List<TrackEntity>, Int) -> Unit, onTrackMore: (TrackEntity) -> Unit) {
+private fun TracksTab(vm: LibraryViewModel, playingId: Long?, onPlay: (List<TrackEntity>, Int) -> Unit, onTrackMore: (TrackEntity) -> Unit, onCheckNames: () -> Unit) {
     val tracks by vm.tracks.collectAsState()
     val genreMap by vm.genreMap.collectAsState()
     val query by vm.query.collectAsState()
-    SectionHeader("${tracks.size} tracks")
+    SectionHeader("${tracks.size} tracks") { TextButton(onClick = onCheckNames) { Text("Check names") } }
     if (tracks.isEmpty()) { EmptyHint(if (query.isBlank()) "No music yet. Pull down from Home to rescan, or download something." else "No matches"); return }
     LazyColumn(Modifier.fillMaxSize()) {
         itemsIndexed(tracks, key = { _, t -> t.id }) { i, t ->

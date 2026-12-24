@@ -2,9 +2,13 @@ package dev.cued.app.download.native
 
 import android.content.Context
 import dev.cued.app.data.db.DownloadJobEntity
+import dev.cued.app.data.db.TrackEntity
 import dev.cued.app.download.DownloadManager
 import dev.cued.app.download.LinkResolver
+import dev.cued.core.download.Duplicates
 import dev.cued.core.download.Matcher
+import dev.cued.core.download.Recording
+import dev.cued.core.download.SongNames
 import dev.cued.core.share.SourceLinks
 import dev.cued.core.share.SourceLinks.LinkType
 import dev.cued.core.share.SourceLinks.Platform
@@ -50,7 +54,8 @@ class NativeDownloader(private val context: Context, spotifyClientId: String?, s
                 items += page.items.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
                 var guard = 0
                 while (page.hasNextPage() && items.size < 300 && guard++ < 10) { page = ex.getPage(page.nextPage); items += page.items.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>() }
-                LinkResolver.Result.Expanded(items.map { LinkResolver.Item(it.url, it.name, it.uploaderName, it.thumbnails.maxByOrNull { th -> th.width }?.url) }, "YouTube playlist \"${ex.name}\": ${items.size} videos", playlistName = ex.name)
+                // No artist: a playlist item only knows its channel, which is not one. The job works it out.
+                LinkResolver.Result.Expanded(items.map { LinkResolver.Item(it.url, it.name, null, it.thumbnails.maxByOrNull { th -> th.width }?.url) }, "YouTube playlist \"${ex.name}\": ${items.size} videos", playlistName = ex.name)
             }
             else -> null
         }
@@ -60,13 +65,20 @@ class NativeDownloader(private val context: Context, spotifyClientId: String?, s
         if (t.id != null) "https://open.spotify.com/track/${t.id}" else "${t.artists.joinToString(", ")} - ${t.title}", t.title, t.artists.joinToString(", "), t.coverUrl,
     )
 
-    /** Downloads one track or the best match for a search. [format] "mp3" transcodes; anything else keeps the m4a stream. */
-    suspend fun download(job: DownloadJobEntity, source: String, format: String, onProgress: (Float) -> Unit, onArtwork: (String) -> Unit = {}): DownloadManager.Outcome = withContext(Dispatchers.IO) {
+    /**
+     * Downloads one track or the best match for a search. [format] "mp3" transcodes; anything else keeps the m4a stream.
+     * [findCopy] is asked once the song is known and before any audio is fetched; the copy it returns ends the job.
+     */
+    suspend fun download(
+        job: DownloadJobEntity, source: String, format: String, onProgress: (Float) -> Unit, onArtwork: (String) -> Unit = {},
+        findCopy: suspend (Duplicates.Owned) -> TrackEntity? = { null },
+    ): DownloadManager.Outcome = withContext(Dispatchers.IO) {
         DebugLog.i(TAG, "download job #${job.id} source=$source format=$format keys=${spotify.hasKeys}")
         val link = SourceLinks.parse(source)
         val spotifyId = link?.id
         val meta: SpotifyClient.Track?
         val ytUrl: String
+        var found: Matcher.Candidate? = null
         when {
             link != null && link.platform == Platform.SPOTIFY && link.type == LinkType.TRACK && spotifyId != null -> {
                 meta = spotify.track(spotifyId)
@@ -84,6 +96,7 @@ class NativeDownloader(private val context: Context, spotifyClientId: String?, s
                 val cands = youtube.search(q)
                 val wanted = Matcher.Wanted(q, emptyList(), null)
                 val best = Matcher.best(wanted, cands, minScore = 1.0f)?.candidate ?: cands.firstOrNull { !Matcher.isOtherRecording(wanted, it) }
+                found = best
                 ytUrl = best?.id ?: error("Nothing found on YouTube Music for \"$q\"")
             }
         }
@@ -93,24 +106,32 @@ class NativeDownloader(private val context: Context, spotifyClientId: String?, s
         if (meta?.coverUrl == null) info.thumbnails.maxByOrNull { it.width }?.url?.let(onArtwork)
         var ext = youtube.extensionOf(stream)
         val videoId = SourceLinks.parse(ytUrl)?.id ?: ytUrl.substringAfter("v=").substringBefore('&')
-        // Sources, in order of trust: Spotify (title, artists, cover; album only with API keys),
-        // then MusicBrainz for whatever is still blank (album, album artist, year, track number, cover).
-        var title: String; var artists: List<String>; var album = meta?.album; var albumArtist = meta?.albumArtist
+        // Title and artist, in order of trust: see SongNames. Then MusicBrainz for whatever is still blank
+        // (album, album artist, year, track number, cover).
+        val seconds = info.duration.toInt().takeIf { it > 0 }
+        val facts = SongNames.Facts(
+            videoTitle = info.name, channel = info.uploaderName, spotifyTitle = meta?.title, spotifyArtists = meta?.artists.orEmpty(),
+            askedTitle = job.title, askedArtist = job.artist, foundTitle = found?.title, foundArtist = found?.uploader, description = info.description?.content,
+        )
+        var names = SongNames.pick(facts)
+        if (names.from == SongNames.From.CHANNEL || names.from == SongNames.From.NOTHING) {
+            // Only the channel is known. The song's own search result, when it has one, names the artist.
+            runCatching { youtube.searchResultFor(ytUrl, names.title) }.onFailure { DebugLog.w(TAG, "name search failed", it) }.getOrNull()
+                ?.let { names = SongNames.pick(facts.copy(foundTitle = it.title, foundArtist = it.uploader)) }
+        }
+        DebugLog.d(TAG, "names: ${names.artists} - ${names.title} (from ${names.from}, channel \"${info.uploaderName}\")")
+        val sourceLink = if (link?.platform == Platform.SPOTIFY) link.url else ytUrl
+        for (l in listOf(sourceLink, ytUrl).distinct()) findCopy(Duplicates.Owned(0L, names.title, names.artists.joinToString(", "), seconds, l))
+            ?.let { return@withContext DownloadManager.Outcome.AlreadyHave(it, sourceLink) }
+        var title = names.title; var artists = names.artists; var album = meta?.album; var albumArtist = meta?.albumArtist
         var trackNumber = meta?.trackNumber; var year = meta?.year
         val coverUrls = ArrayList<String>()
         meta?.coverUrl?.let { coverUrls += it }
-        if (meta != null) { title = meta.title; artists = meta.artists }
-        else {
-            val split = dev.cued.core.download.TitleClean.split(info.name)
-            val uploaderArtist = dev.cued.core.download.TitleClean.artistFromUploader(info.uploaderName)
-            title = split.title
-            artists = listOf(split.artist ?: uploaderArtist ?: "Unknown artist")
-        }
         val missing = album.isNullOrBlank() || year.isNullOrBlank() || (trackNumber ?: 0) == 0
         if (enrichOnline && missing) runCatching { musicBrainz.lookup(artists.first(), title) }
             .onFailure { DebugLog.w(TAG, "MusicBrainz lookup failed", it) }.getOrNull()?.let { r ->
                 DebugLog.d(TAG, "MusicBrainz: ${r.artist} - ${r.title} on \"${r.album}\" (${r.year}, #${r.trackNo}, score ${r.score})")
-                if (meta == null) { title = r.title; artists = listOf(r.artist) } // only rename when nothing better was known
+                if (SongNames.mayCorrect(names, seconds, r.title, r.lengthMs)) { title = r.title; artists = Recording.splitArtists(r.artist).ifEmpty { artists } }
                 if (album.isNullOrBlank()) { album = r.album; if (albumArtist.isNullOrBlank()) albumArtist = r.albumArtist }
                 if (year.isNullOrBlank() && r.year > 0) year = r.year.toString()
                 if ((trackNumber ?: 0) == 0 && r.trackNo > 0) trackNumber = r.trackNo
@@ -151,7 +172,7 @@ class NativeDownloader(private val context: Context, spotifyClientId: String?, s
                     title = title, artists = artists, album = album, albumArtist = albumArtist,
                     trackNumber = trackNumber, year = year, genres = meta?.genres.orEmpty(),
                     coverUrl = null, cover = cover, lyrics = null,
-                    comment = if (link?.platform == Platform.SPOTIFY) link.url else ytUrl,
+                    comment = sourceLink,
                 ))
             }.onFailure { DebugLog.w(TAG, "tagging failed (file kept untagged)", it) }
             var tagNote = ""
@@ -180,6 +201,7 @@ class NativeDownloader(private val context: Context, spotifyClientId: String?, s
                 listOf(id), "${artists.first()} - $title · from YouTube Music" + (if (meta != null) " (Spotify metadata)" else "") + tagNote,
                 genresByMediaStoreId = mapOf(id to meta?.genres.orEmpty()),
                 metaByMediaStoreId = mapOf(id to DownloadManager.KnownMeta(title, artists.joinToString(", "), album, albumArtist ?: artists.firstOrNull(), trackNumber ?: 0, year?.take(4)?.toIntOrNull() ?: 0)),
+                sourceLink = sourceLink,
             )
         } finally { tmp.delete(); mp3?.delete(); aac?.delete() }
     }

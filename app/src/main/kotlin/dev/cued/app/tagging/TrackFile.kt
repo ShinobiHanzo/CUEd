@@ -16,6 +16,9 @@ import dev.cued.app.genre.MusicBrainzClient
 import dev.cued.app.util.DebugLog
 import dev.cued.core.share.SourceLinks
 import dev.cued.core.share.SourceLinks.Platform
+import dev.cued.core.tag.Id3v2
+import dev.cued.core.tag.Mp4Tags
+import dev.cued.core.tag.SafeWrite
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -56,6 +59,17 @@ class TrackFile(private val context: Context, private val userAgent: String) {
                 sizeBytes = size, durationMs = s(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L,
             )
         } catch (e: Exception) { DebugLog.w(TAG, "read tags failed for $uri", e); null } finally { runCatching { mmr.release() } }
+    }
+
+    /** The link CUEd wrote into the file when it downloaded it (the comment tag), or null. */
+    fun storedLink(track: TrackEntity): String? {
+        val f = track.path?.let(::File)?.takeIf { it.canRead() } ?: return null
+        val comment = when (f.extension.lowercase()) {
+            "m4a" -> Mp4Tags.comment(f)
+            "mp3" -> runCatching { f.inputStream().buffered().use { Id3v2.comment(it) } }.getOrNull()
+            else -> null
+        }
+        return comment?.let { SourceLinks.extractUrl(it) }
     }
 
     /** Finds a cover for the track: its source link first (Spotify cover, YouTube thumbnail), then MusicBrainz/Cover Art Archive. */
@@ -110,20 +124,19 @@ class TrackFile(private val context: Context, private val userAgent: String) {
             if (!probe.ok) return@withContext WriteResult.Failed("The retagged copy isn't readable (${probe.detail}); the original was left untouched")
             // Must grow or stay about the same size: a shrink means audio got lost.
             if (tagged.length() < orig.length() - 1_048_576) return@withContext WriteResult.Failed("The retagged copy is smaller than the original; refusing to write it")
-            try {
-                context.contentResolver.openOutputStream(uri, "wt")?.use { out -> tagged.inputStream().use { it.copyTo(out) } } ?: return@withContext WriteResult.Failed("Couldn't open the file for writing")
+            fun put(from: File) = context.contentResolver.openOutputStream(uri, "wt")?.use { out -> from.inputStream().use { it.copyTo(out) } } ?: error("Couldn't open the file for writing")
+            // Read it back through MediaStore. If that fails, or the write broke off, put the original bytes back.
+            val outcome = try {
+                SafeWrite.run(write = { put(tagged) }, check = { probeUri(uri).let { if (it.ok) null else it.detail } }, restore = { put(orig) })
             } catch (e: SecurityException) {
                 if (Build.VERSION.SDK_INT >= 30) return@withContext WriteResult.NeedsConsent(MediaStore.createWriteRequest(context.contentResolver, listOf(uri)).intentSender)
                 if (Build.VERSION.SDK_INT == 29 && e is android.app.RecoverableSecurityException) return@withContext WriteResult.NeedsConsent(e.userAction.actionIntent.intentSender)
                 return@withContext WriteResult.Failed("No permission to change this file")
             }
-            // Read it back through MediaStore. If that fails, put the original bytes back.
-            val after = probeUri(uri)
-            if (!after.ok) {
-                DebugLog.w(TAG, "written file unreadable (${after.detail}); restoring original")
-                runCatching { context.contentResolver.openOutputStream(uri, "wt")?.use { out -> orig.inputStream().use { it.copyTo(out) } } }
+            if (outcome is SafeWrite.Result.Undone) {
+                DebugLog.w(TAG, "tag write failed (${outcome.reason}); original restored=${outcome.restored}")
                 DownloadManager.rescanFile(context, uri)
-                return@withContext WriteResult.Failed("Android couldn't read the file after writing (${after.detail}); the original was restored")
+                return@withContext WriteResult.Failed("Android couldn't use the file after writing (${outcome.reason}); " + if (outcome.restored) "the original was restored" else "the original could not be put back, so download it again")
             }
             DownloadManager.rescanFile(context, uri)
             val row = runCatching {

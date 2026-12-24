@@ -1,6 +1,7 @@
 package dev.cued.app.download.native
 
 import dev.cued.core.download.Matcher
+import dev.cued.core.share.SourceLinks
 import dev.cued.app.util.DebugLog
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
@@ -23,6 +24,7 @@ import java.net.URL
 class YouTubeSource {
     init { ensureInit() }
 
+    data class Described(val title: String, val uploader: String?, val durationSec: Int?, val description: String?)
     data class Found(val url: String, val title: String, val uploader: String, val durationSec: Int?, val thumbnailUrl: String?)
 
     fun search(query: String, limit: Int = 8): List<Matcher.Candidate> {
@@ -47,6 +49,21 @@ class YouTubeSource {
             .firstOrNull() ?: error("No downloadable audio stream for $url")
         DebugLog.d("yt", "audio streams: " + info.audioStreams.joinToString { "${it.format?.suffix ?: "?"}@${it.averageBitrate}" } + " → ${audio.format?.suffix}@${audio.averageBitrate}")
         return info to audio
+    }
+
+    /** What YouTube says about a video, without picking a stream: enough to work out whose song it is. */
+    fun describe(url: String): Described {
+        val info = StreamInfo.getInfo(ServiceList.YouTube, url)
+        return Described(info.name, info.uploaderName, info.duration.toInt().takeIf { it > 0 }, info.description?.content)
+    }
+
+    /**
+     * The YouTube Music search result for this very video, if the search returns it.
+     * Results carry the song's artist, where the video page only has the channel.
+     */
+    fun searchResultFor(url: String, title: String): Matcher.Candidate? {
+        val key = SourceLinks.trackKey(url) ?: return null
+        return search(title).firstOrNull { SourceLinks.trackKey(it.id) == key }
     }
 
     fun found(url: String): Found {

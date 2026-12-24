@@ -39,7 +39,7 @@ class MusicBrainzClient(private val userAgent: String) {
         @SerialName("artist-credit") val artistCredit: List<Credit> = emptyList(),
     )
     @Serializable private data class RecordingWithReleases(
-        val id: String, val score: Int = 0, val title: String = "",
+        val id: String, val score: Int = 0, val title: String = "", val length: Long? = null,
         @SerialName("artist-credit") val artistCredit: List<Credit> = emptyList(),
         val releases: List<ReleaseRef> = emptyList(),
     )
@@ -48,7 +48,7 @@ class MusicBrainzClient(private val userAgent: String) {
     /** What a recording lookup gives back: enough to tag a file and find its cover. */
     data class Release(
         val title: String, val artist: String, val album: String?, val albumArtist: String?, val year: Int, val trackNo: Int,
-        val releaseId: String?, val releaseGroupId: String?, val score: Int,
+        val releaseId: String?, val releaseGroupId: String?, val score: Int, val lengthMs: Long? = null,
     ) {
         /** Cover Art Archive URLs, most specific first; each may 404. */
         val coverUrls: List<String> get() = listOfNotNull(
@@ -80,7 +80,7 @@ class MusicBrainzClient(private val userAgent: String) {
         val trackNo = rel?.media?.firstOrNull()?.track?.firstOrNull()?.number?.toIntOrNull() ?: 0
         Release(
             title = rec.title.ifBlank { title }, artist = credited, album = rel?.title, albumArtist = rel?.artistCredit?.joinToString(", ") { it.artist.name }?.ifBlank { null } ?: credited,
-            year = year, trackNo = trackNo, releaseId = rel?.id, releaseGroupId = rel?.releaseGroup?.id, score = rec.score,
+            year = year, trackNo = trackNo, releaseId = rel?.id, releaseGroupId = rel?.releaseGroup?.id, score = rec.score, lengthMs = rec.length,
         )
     }
     @Serializable private data class Artist(val genres: List<Named> = emptyList(), val tags: List<Named> = emptyList())

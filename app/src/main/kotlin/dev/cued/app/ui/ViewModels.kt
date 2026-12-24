@@ -77,6 +77,7 @@ class CuedVmFactory(private val graph: Graph) : ViewModelProvider.Factory {
         modelClass.isAssignableFrom(FeedViewModel::class.java) -> FeedViewModel(graph) as T
         modelClass.isAssignableFrom(LedgerViewModel::class.java) -> LedgerViewModel(graph) as T
         modelClass.isAssignableFrom(PartyViewModel::class.java) -> PartyViewModel(graph) as T
+        modelClass.isAssignableFrom(SongNamesViewModel::class.java) -> SongNamesViewModel(graph) as T
         else -> error("Unknown ViewModel $modelClass")
     }
 }
@@ -314,6 +315,9 @@ class DownloadViewModel(private val graph: Graph) : ViewModel() {
     val termux = TermuxDownloader(graph.app)
 
     fun enqueue(source: String) = graph.downloads.enqueue(source)
+    /** From Track details: fetch the same link again although the song is here. */
+    fun redownload(source: String) = graph.downloads.enqueue(source, again = true)
+    fun downloadAnyway(id: Long) = graph.downloads.downloadAnyway(id)
     fun retry(id: Long) = graph.downloads.retry(id)
     fun remove(id: Long) = graph.downloads.remove(id)
     fun clearFinished() = graph.downloads.clearFinished()

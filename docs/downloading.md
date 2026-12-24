@@ -20,6 +20,24 @@ spotdl's pipeline rebuilt in Kotlin inside the app, no Python:
    link in the comment, written with jaudiotagger. The library scan then picks the file
    up, genres included.
 
+**Whose name goes in the tag.** Best first: Spotify; the artist the app already knew when it queued
+the song (release feed, Deezer list, a share from another phone); the artist of the YouTube Music
+result; the credits YouTube writes under label uploads; "Artist - Title" in the video title; and only
+then the channel. Placeholder channels such as *Release* or *Various Artists* are never used.
+MusicBrainz fills blanks, and may correct a name only when it was a guess from the channel and the
+title and length agree. The rules are in `core/download/SongNames.kt`.
+
+**Doubles.** A song that is waiting or running is not queued again, and a job stops before fetching
+audio when the library has the song: the same link, or the same title, artist and version with the
+length within 3 seconds. The job then reads *Already in your library* and offers *Download anyway*.
+Live, remix, acoustic, extended, radio edit and similar versions are different songs
+(`core/download/Recording.kt`).
+
+**Songs saved before 0.3.6.** Library → Tracks → **Check names** lists wrong artists and songs saved
+twice. It works offline from the download list, the release feed's track lists and the link inside
+each file; the rest can be looked up on YouTube. Only ticked songs change. A rename that leaves the
+file unreadable is undone, and deleting a copy moves its playlists, plays and star to the one you keep.
+
 Output: **m4a** (the AAC stream untouched, fastest, best quality) or **mp3** (decoded and re-encoded on the phone at 192 kbps with a pure-Java LAME; slower, and a generation lossier). Pick under Downloads → Format.
 
 Limits, honestly: YouTube changes its site every few months and the

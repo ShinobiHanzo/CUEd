@@ -13,6 +13,9 @@ import dev.cued.app.Graph
 import dev.cued.app.data.DownloadBackend
 import dev.cued.app.data.db.DownloadJobEntity
 import dev.cued.app.data.db.PlaylistTrackEntity
+import dev.cued.app.data.db.TrackEntity
+import dev.cued.core.download.Duplicates
+import dev.cued.core.download.SongNames
 import dev.cued.core.feed.ReleaseFeed
 import dev.cued.core.library.Discography
 import dev.cued.core.share.SourceLinks
@@ -37,6 +40,10 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
     private val db get() = graph.db
     private val mutex = Mutex()
     private var pump: Job? = null
+    /** One queue change at a time, so two quick taps cannot both see "not queued yet". */
+    private val queueLock = Mutex()
+    /** Jobs the user asked to download again although the song is here. Forgotten on restart: the job then just reports the copy. */
+    private val again = java.util.Collections.synchronizedSet(HashSet<Long>())
     /** Jobs a worker in this process is actually running; a RUNNING row outside this set is an orphan. */
     private val activeJobs = java.util.Collections.synchronizedSet(HashSet<Long>())
 
@@ -102,16 +109,24 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
     /**
      * [source] may be a link from any platform, a search, or raw share-sheet text.
      * Links are resolved to something spotdl understands when the job runs.
+     * A song already waiting or running is not queued twice; [again] skips that and the library check.
      */
-    fun enqueue(source: String, title: String? = null, artist: String? = null) {
+    fun enqueue(source: String, title: String? = null, artist: String? = null, again: Boolean = false) {
         val url = SourceLinks.extractUrl(source)
         val cleaned = SourceLinks.canonical(url ?: source.trim())
         val hint = title ?: SourceLinks.shareTextToQuery(source)
         graph.appScope.launch {
             val backend = graph.settings.downloadNow().backend
-            db.downloads().insert(
-                DownloadJobEntity(source = cleaned, title = hint, artist = artist, backend = backend.name, status = STATUS_QUEUED, createdAt = System.currentTimeMillis())
-            )
+            queueLock.withLock {
+                val ask = Duplicates.Request(cleaned, title, artist)
+                val waiting = if (again) null else db.downloads().pending()
+                    .firstOrNull { (it.status == STATUS_QUEUED || it.id in activeJobs) && Duplicates.sameRequest(ask, it.asRequest()) }
+                if (waiting != null) { DebugLog.i(TAG, "not queued again: job #${waiting.id} already has $cleaned"); return@withLock }
+                val id = db.downloads().insert(
+                    DownloadJobEntity(source = cleaned, title = hint, artist = artist, backend = backend.name, status = STATUS_QUEUED, createdAt = System.currentTimeMillis())
+                )
+                if (again) this@DownloadManager.again += id
+            }
             pump()
         }
     }
@@ -122,6 +137,25 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
             db.downloads().update(j.copy(status = STATUS_QUEUED, message = null, progress = 0f, finishedAt = null, remoteJobId = null))
             pump()
         }
+    }
+
+    /** "Download anyway" on a job that ended because the song was already in the library. */
+    fun downloadAnyway(jobId: Long) { again += jobId; retry(jobId) }
+
+    /** The library's own copy of a song about to be downloaded, if its file is really there. */
+    private suspend fun findCopy(song: Duplicates.Owned): TrackEntity? {
+        val tracks = db.tracks().allIncludingMissing().filter { t -> !t.missing && t.kind != TrackEntity.KIND_STATION && (t.path == null || File(t.path).exists()) }
+        val hit = Duplicates.find(song, tracks.map { it.asOwned() }) ?: return null
+        return tracks.first { it.id == hit.id }
+    }
+
+    /** Ends a job with the song that is already here, which still takes its place in a playlist being rebuilt. */
+    private suspend fun finishWithCopy(job: DownloadJobEntity, copy: TrackEntity, link: String?) {
+        DebugLog.i(TAG, "job #${job.id}: already in the library as #${copy.id} ${copy.artist} - ${copy.title}")
+        if (copy.sourceLink == null && link != null) graph.library.setSourceLink(copy.id, link)
+        job.playlistId?.let { pid -> if (db.playlists().byId(pid) != null) db.playlists().insertRow(PlaylistTrackEntity(pid, copy.id, job.playlistPosition)) }
+        db.downloads().finish(job.id, STATUS_DONE, 1f, "$ALREADY_HAVE · ${copy.artist} - ${copy.title}", System.currentTimeMillis())
+        activeJobs -= job.id
     }
 
     /** Done and failed rows, plus any "running" row no worker is behind. */
@@ -143,7 +177,13 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
             val backend = runCatching { DownloadBackend.valueOf(job.backend) }.getOrDefault(settings.backend)
             db.downloads().update(job.copy(status = STATUS_RUNNING, message = "Resolving link…"))
             activeJobs += job.id
-            DebugLog.i(TAG, "job #${job.id} start backend=$backend source=${job.source} hint=${job.title}")
+            DebugLog.i(TAG, "job #${job.id} start backend=$backend source=${job.source} hint=${job.title} artist=${job.artist}")
+            val force = job.id in again
+            // 0. The very same link was downloaded before: no need to go online at all.
+            if (!force && SourceLinks.trackKey(job.source) != null) {
+                val copy = findCopy(Duplicates.Owned(0L, "", SongNames.UNKNOWN_ARTIST, null, job.source))
+                if (copy != null) { finishWithCopy(job, copy, null); continue }
+            }
 
             // 1. Turn whatever was shared into something spotdl can take.
             val resolved = runCatching { resolver.resolve(job.source, job.title) }
@@ -186,7 +226,8 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
             val result = runCatching {
                 when (backend) {
                     DownloadBackend.BUILT_IN -> native!!.download(job, source, settings.format, onProgress = progressWriter(job.id),
-                        onArtwork = { url -> graph.appScope.launch { db.downloads().setArtwork(job.id, url) } })
+                        onArtwork = { url -> graph.appScope.launch { db.downloads().setArtwork(job.id, url) } },
+                        findCopy = { song -> if (force) null else findCopy(song) })
                     DownloadBackend.TERMUX -> TermuxDownloader(context).start(job, source, settings.format, settings.generateLrc)
                     DownloadBackend.COMPANION -> CompanionDownloader(context, settings.companionUrl, settings.format, CompanionDownloader.tokenFor(settings.companionUrl, graph.desktop.store.desktops.first())).run(job, source, settings.generateLrc, progressWriter(job.id))
                 }
@@ -199,11 +240,13 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
             }.onSuccess { outcome ->
                 when (outcome) {
                     is Outcome.Handed -> { activeJobs -= job.id; db.downloads().byId(job.id)?.let { db.downloads().update(it.copy(message = "Running in Termux…")) } }
+                    is Outcome.AlreadyHave -> finishWithCopy(job, outcome.track, outcome.sourceLink)
                     is Outcome.Done -> {
+                        again -= job.id
                         DebugLog.i(TAG, "job #${job.id} done: ${outcome.summary} ids=${outcome.mediaStoreIds}")
                         db.downloads().finish(job.id, STATUS_DONE, 1f, outcome.summary, System.currentTimeMillis())
                         activeJobs -= job.id
-                        afterFilesArrived(outcome.mediaStoreIds, if (source.startsWith("http")) source else job.source, job.createdAt, outcome.lrcByBase, outcome.genresByMediaStoreId, outcome.metaByMediaStoreId, job)
+                        afterFilesArrived(outcome.mediaStoreIds, outcome.sourceLink ?: if (source.startsWith("http")) source else job.source, job.createdAt, outcome.lrcByBase, outcome.genresByMediaStoreId, outcome.metaByMediaStoreId, job)
                     }
                 }
             }
@@ -320,7 +363,11 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
             val genresByMediaStoreId: Map<Long, List<String>> = emptyMap(),
             /** Tags the downloader wrote itself, so the library row is right even if MediaStore has not read the file yet. */
             val metaByMediaStoreId: Map<Long, KnownMeta> = emptyMap(),
+            /** Where the audio came from. A search ends at a video too, and that link is how a later duplicate is spotted. */
+            val sourceLink: String? = null,
         ) : Outcome()
+        /** Nothing was downloaded: [track] is the same song. */
+        data class AlreadyHave(val track: TrackEntity, val sourceLink: String) : Outcome()
     }
 
     /** What the built-in downloader knows about a file it just wrote. */
@@ -335,6 +382,12 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
         const val STATUS_DONE = "DONE"
         const val STATUS_FAILED = "FAILED"
         const val RELATIVE_DIR = "Music/CUEd"
+        /** How the message of a job starts that ended because the song was already here. */
+        private const val ALREADY_HAVE = "Already in your library"
+        fun endedWithCopy(j: DownloadJobEntity) = j.status == STATUS_DONE && j.message?.startsWith(ALREADY_HAVE) == true
+
+        fun DownloadJobEntity.asRequest() = Duplicates.Request(source, title, artist)
+        fun TrackEntity.asOwned(link: String? = sourceLink) = Duplicates.Owned(id, title, artist, (durationMs / 1000).toInt().takeIf { it > 0 }, link)
 
         fun downloadDir(): File = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "CUEd")
 

@@ -100,6 +100,7 @@ import dev.cued.app.ui.screens.PlaylistsScreen
 import dev.cued.app.ui.screens.ReceiveScreen
 import dev.cued.app.ui.screens.SettingsScreen
 import dev.cued.app.ui.screens.ShareScreen
+import dev.cued.app.ui.screens.SongNamesScreen
 import dev.cued.app.ui.screens.TrackListScreen
 import dev.cued.app.ui.screens.TrackDetailsScreen
 import dev.cued.core.share.SharePayload
@@ -155,6 +156,7 @@ fun CuedRoot(graph: Graph, inbound: StateFlow<Inbound?>, onInboundHandled: () ->
     val fvm: FeedViewModel = viewModel(factory = factory)
     val ledvm: LedgerViewModel = viewModel(factory = factory)
     val ptvm: PartyViewModel = viewModel(factory = factory)
+    val snvm: SongNamesViewModel = viewModel(factory = factory)
 
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
@@ -435,7 +437,7 @@ fun CuedRoot(graph: Graph, inbound: StateFlow<Inbound?>, onInboundHandled: () ->
                 }
                 composable(Tab.LIBRARY.route) {
                     LibraryScreen(
-                        lvm, player.trackId, onPlay = play, onTrackMore = more,
+                        lvm, player.trackId, onPlay = play, onTrackMore = more, onCheckNames = { nav.navigate("names") { launchSingleTop = true } },
                         onOpenGenre = { nav.navigate("genre/${URLEncoder.encode(it, "UTF-8")}") },
                         onOpenArtist = { nav.navigate("artist/${URLEncoder.encode(it, "UTF-8")}") },
                         onOpenAlbum = { artist, album -> nav.navigate("album/${URLEncoder.encode(artist, "UTF-8")}/${URLEncoder.encode(album, "UTF-8")}") },
@@ -520,13 +522,16 @@ fun CuedRoot(graph: Graph, inbound: StateFlow<Inbound?>, onInboundHandled: () ->
                 }
                 composable("track/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                     TrackDetailsScreen(lvm, e.arguments!!.getLong("id"), onBack = { nav.popBackStack() },
-                        onRedownload = { src -> dvm.enqueue(src); nav.navigate(Route.DOWNLOADS) { launchSingleTop = true } })
+                        onRedownload = { src -> dvm.redownload(src); nav.navigate(Route.DOWNLOADS) { launchSingleTop = true } })
                 }
                 composable("share/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                     val id = e.arguments!!.getLong("id")
                     val flow = remember(id) { lvm.track(id) }
                     val t by flow.collectAsState(initial = null)
                     ShareScreen(svm, id, t?.let { "${it.artist} – ${it.title}" } ?: "", onBack = { nav.popBackStack() })
+                }
+                composable("names") {
+                    SongNamesScreen(snvm, onBack = { nav.popBackStack() }, onRemoved = { ids -> ids.forEach { pvm.removeFromQueue(it) } })
                 }
                 composable("longplays") {
                     LongPlaysScreen(lvm, player.trackId, onBack = { nav.popBackStack() }, onPlay = play, onTrackMore = more)

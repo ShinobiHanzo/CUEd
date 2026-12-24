@@ -3,6 +3,17 @@
 The sections below are shown in the app after an update (side menu → Settings → Updates → What's new),
 so keep them short and written for the person holding the phone.
 
+## 0.3.6
+
+- **Downloads get the right artist.** YouTube's channel name ("Release", "bbnogames") is now the last
+  resort: the artist CUEd already knew, the matched song and YouTube's own credits come first.
+- **No more doubles.** Tapping play and then download queues a song once, and a song you already have
+  is not fetched again. Live takes, remixes and edits still count as different songs. *Download
+  anyway* on the job gets it regardless.
+- **Check names** (Library → Tracks) lists songs already saved under a wrong name or saved twice.
+  You tick what to change; nothing is renamed or deleted by itself.
+- "(Extended Mix)", "(Radio Edit)" and "(Clean)" stay in the title.
+
 ## 0.3.5
 
 - **Fixed a crash during playback with tempo-match on.** When a track had been slowed to match

@@ -104,6 +104,10 @@ interface TrackDao {
     @Query("UPDATE tracks SET bpm = :bpm, bpmConfidence = :confidence, firstBeatSec = :firstBeat, spectrogramPath = :spectrogramPath, analysedAt = :at WHERE id = :id")
     suspend fun setAnalysis(id: Long, bpm: Float?, confidence: Float?, firstBeat: Float?, spectrogramPath: String?, at: Long)
 
+    /** Adds the history of a removed duplicate to the copy that stays. */
+    @Query("UPDATE tracks SET playCount = playCount + :plays, skipCount = skipCount + :skips, favourite = MAX(favourite, :favourite), lastPlayedAt = CASE WHEN :lastPlayedAt IS NOT NULL AND (lastPlayedAt IS NULL OR lastPlayedAt < :lastPlayedAt) THEN :lastPlayedAt ELSE lastPlayedAt END WHERE id = :id")
+    suspend fun addHistory(id: Long, plays: Int, skips: Int, favourite: Boolean, lastPlayedAt: Long?)
+
     @Query("UPDATE tracks SET missing = :missing WHERE id = :id")
     suspend fun setMissing(id: Long, missing: Boolean)
 
@@ -197,6 +201,9 @@ interface PlaylistDao {
         trackIds.forEachIndexed { i, id -> insertRow(PlaylistTrackEntity(playlistId, id, i)) }
     }
 
+    @Query("SELECT * FROM playlist_tracks WHERE trackId = :trackId")
+    suspend fun rowsOf(trackId: Long): List<PlaylistTrackEntity>
+
     @Query("SELECT playlistId FROM playlist_tracks WHERE trackId = :trackId")
     suspend fun playlistsContaining(trackId: Long): List<Long>
 }
@@ -211,6 +218,10 @@ interface PlayEventDao {
 
     @Query("SELECT * FROM play_events WHERE at >= :since ORDER BY at")
     fun observeSince(since: Long): Flow<List<PlayEventEntity>>
+
+    /** Plays of a removed duplicate count for the copy that stays. */
+    @Query("UPDATE play_events SET trackId = :to WHERE trackId = :from")
+    suspend fun move(from: Long, to: Long)
 
     @Query("SELECT MAX(sessionId) FROM play_events")
     suspend fun lastSessionId(): Long?
@@ -229,6 +240,9 @@ interface DownloadJobDao {
 
     @Query("SELECT * FROM download_jobs WHERE status IN ('QUEUED','RUNNING') ORDER BY createdAt")
     suspend fun pending(): List<DownloadJobEntity>
+
+    @Query("SELECT * FROM download_jobs WHERE status = 'DONE'")
+    suspend fun done(): List<DownloadJobEntity>
 
     @Query("SELECT * FROM download_jobs WHERE id = :id")
     suspend fun byId(id: Long): DownloadJobEntity?
@@ -348,6 +362,9 @@ interface FeedDao {
 
     @Query("SELECT * FROM release_tracks WHERE releaseId = :id ORDER BY position")
     suspend fun tracks(id: String): List<ReleaseTrackEntity>
+
+    @Query("SELECT * FROM release_tracks")
+    suspend fun allTracks(): List<ReleaseTrackEntity>
 
     @Query("DELETE FROM release_tracks WHERE releaseId = :id")
     suspend fun clearTracks(id: String)
