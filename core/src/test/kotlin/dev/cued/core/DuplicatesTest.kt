@@ -55,9 +55,17 @@ class DuplicatesTest {
     @Test fun `copies are grouped once each`() {
         val songs = listOf(
             Owned(1, "inshallah", "bbno$", 149, yt), Owned(2, "inshallah", "bbno$", 149, null), Owned(3, "Hello", "Adele", 295, null),
-            Owned(4, "inshallah (Live)", "bbno$", 149, null), Owned(5, "whatever", "x", 10, yt),
+            Owned(4, "inshallah (Live)", "bbno$", 149, null), Owned(5, "whatever", "x", 149, yt),
         )
         assertEquals(listOf(setOf(1L, 2L, 5L)), Duplicates.groups(songs).map { g -> g.map { it.id }.toSet() })
+    }
+
+    @Test fun `a link noted on the wrong song does not make two different songs copies`() {
+        // Older versions could stamp one job's link on every song that arrived with it; the length gives it away.
+        val stamped = Owned(6, "Hello", "Adele", 295, yt)
+        assertEquals(emptyList(), Duplicates.groups(listOf(library[0], stamped)))
+        assertNull(Duplicates.find(Owned(0, "inshallah", "bbno$", 149, yt), listOf(stamped)))
+        assertEquals(6L, Duplicates.find(Owned(0, "", "", null, yt), listOf(stamped))?.id) // nothing to compare with yet: ask, "Download anyway" is there
     }
 
     @Test fun `unnamed songs are never grouped by name`() =

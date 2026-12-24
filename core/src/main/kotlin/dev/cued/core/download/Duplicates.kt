@@ -21,10 +21,15 @@ object Duplicates {
         return text.isNotEmpty() && text == b.source.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
     }
 
-    /** The library's copy of [song]: the same link whatever it was named, else the same names, version and length. */
+    /**
+     * The library's copy of [song]: the same link whatever it was named, else the same names, version and length.
+     * A link is not believed when both lengths are known and disagree: older versions could note one job's link on several songs.
+     */
     fun find(song: Owned, library: List<Owned>): Owned? {
         val key = SourceLinks.trackKey(song.link)
-        return library.firstOrNull { key != null && SourceLinks.trackKey(it.link) == key } ?: library.firstOrNull { sameSong(song, it) }
+        return library.firstOrNull {
+            key != null && SourceLinks.trackKey(it.link) == key && (song.durationSec == null || it.durationSec == null || Recording.sameLength(song.durationSec, it.durationSec))
+        } ?: library.firstOrNull { sameSong(song, it) }
     }
 
     private fun sameSong(a: Owned, b: Owned) = !SongNames.isGeneric(a.artist) && !SongNames.isGeneric(b.artist) &&
@@ -39,7 +44,8 @@ object Duplicates {
             ga += gb
             for (s in gb) group[s.id] = ga
         }
-        for (same in songs.groupBy { SourceLinks.trackKey(it.link) }.filterKeys { it != null }.values) for (s in same.drop(1)) join(same.first(), s)
+        for (same in songs.groupBy { SourceLinks.trackKey(it.link) }.filterKeys { it != null }.values)
+            for (i in same.indices) for (j in i + 1 until same.size) if (Recording.sameLength(same[i].durationSec, same[j].durationSec)) join(same[i], same[j])
         for (sameTitle in songs.groupBy { Recording.titleKey(it.title) }.values)
             for (i in sameTitle.indices) for (j in i + 1 until sameTitle.size) if (sameSong(sameTitle[i], sameTitle[j])) join(sameTitle[i], sameTitle[j])
         return songs.mapNotNull { group[it.id] }.distinctBy { g -> g.first().id }.filter { it.size > 1 }
