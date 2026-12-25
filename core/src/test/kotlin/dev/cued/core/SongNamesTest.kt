@@ -107,4 +107,14 @@ class SongNamesTest {
         assertTrue(SongNames.isGeneric("Release")); assertTrue(SongNames.isGeneric("release - topic")); assertTrue(SongNames.isGeneric("Unknown artist")); assertTrue(SongNames.isGeneric(null))
         assertFalse(SongNames.isGeneric("Released")); assertFalse(SongNames.isGeneric("¥$")); assertFalse(SongNames.isGeneric("bbnogames"))
     }
+
+    @Test fun `names typed in lowercase take the spelling of the match, and only the spelling`() {
+        fun saved(title: String, artist: String, foundTitle: String?, foundArtist: String?) = SongNames.pick(
+            SongNames.Facts(videoTitle = "x", channel = "y", askedTitle = title, askedArtist = artist, foundTitle = foundTitle, foundArtist = foundArtist),
+        ).let { it.artists.joinToString(", ") to it.title }
+        assertEquals("Daft Punk" to "One More Time", saved("one more time", "daft punk", "One More Time (Official Audio)", "Daft Punk"))
+        assertEquals("bbno$" to "Inshallah", saved("Inshallah", "bbno$", "inshallah", "BBNO$"))
+        assertEquals("daft punk" to "one more time", saved("one more time", "daft punk", "Another Song", "Someone Else"))
+        assertEquals("daft punk" to "one more time", saved("one more time", "daft punk", null, null))
+    }
 }

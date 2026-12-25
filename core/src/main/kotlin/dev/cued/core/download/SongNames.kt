@@ -31,7 +31,15 @@ object SongNames {
     fun pick(f: Facts): Picked {
         val video = TitleClean.clean(f.videoTitle).ifBlank { f.videoTitle.trim() }
         if (!f.spotifyTitle.isNullOrBlank() && f.spotifyArtists.isNotEmpty()) return Picked(f.spotifyTitle, f.spotifyArtists, From.SPOTIFY)
-        if (!isGeneric(f.askedArtist)) return Picked(f.askedTitle?.trim()?.ifBlank { null } ?: video, Recording.splitArtists(f.askedArtist!!), From.REQUEST)
+        if (!isGeneric(f.askedArtist)) {
+            // Typed in a hurry ("daft punk - one more time"): the match knows how it is written.
+            val typed = f.askedTitle != null && (f.askedTitle + f.askedArtist).none(Char::isUpperCase)
+            fun spelled(asked: String, found: String?) = found?.takeIf { typed && Recording.key(it) == Recording.key(asked) } ?: asked
+            return Picked(
+                f.askedTitle?.trim()?.ifBlank { null }?.let { spelled(it, f.foundTitle?.let(TitleClean::clean)) } ?: video,
+                Recording.splitArtists(spelled(f.askedArtist!!, f.foundArtist)), From.REQUEST,
+            )
+        }
         if (!isGeneric(f.foundArtist)) {
             val artists = Recording.splitArtists(f.foundArtist!!)
             return Picked(withoutArtist(f.foundTitle?.let(TitleClean::clean)?.ifBlank { null } ?: video, artists), artists, From.SEARCH_RESULT)
