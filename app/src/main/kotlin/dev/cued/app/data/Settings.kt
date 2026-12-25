@@ -10,8 +10,10 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.cued.app.BuildConfig
 import dev.cued.app.ui.theme.ThemeColors
 import dev.cued.core.mix.CrossfadeCurve
+import dev.cued.core.update.AppVersion
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -93,6 +95,8 @@ data class UpdateSettings(
     val lastCheckAt: Long,
     /** Optional read-only GitHub token, only needed while the repository is private. */
     val githubToken: String?,
+    /** Offer beta builds too. Until the person chooses: on in a beta build, off in a stable one. */
+    val betas: Boolean = false,
 )
 
 data class CarSettings(
@@ -149,6 +153,7 @@ class Settings(private val context: Context) {
         val feedSource = stringPreferencesKey("feed_source")
         val updatesAuto = booleanPreferencesKey("updates_auto")
         val updatesLastCheck = longPreferencesKey("updates_last_check")
+        val updatesBeta = booleanPreferencesKey("updates_beta")
         val githubToken = stringPreferencesKey("github_token")
         val lastSeenVersion = stringPreferencesKey("last_seen_version")
         val debugLog = booleanPreferencesKey("debug_log")
@@ -217,10 +222,12 @@ class Settings(private val context: Context) {
     suspend fun setGenresOnline(on: Boolean) = context.dataStore.edit { it[K.genresOnline] = on }
 
     val updates: Flow<UpdateSettings> = context.dataStore.data.map { p ->
-        UpdateSettings(autoCheck = p[K.updatesAuto] ?: true, lastCheckAt = p[K.updatesLastCheck] ?: 0L, githubToken = p[K.githubToken]?.takeIf { it.isNotBlank() })
+        UpdateSettings(autoCheck = p[K.updatesAuto] ?: true, lastCheckAt = p[K.updatesLastCheck] ?: 0L, githubToken = p[K.githubToken]?.takeIf { it.isNotBlank() },
+            betas = p[K.updatesBeta] ?: (AppVersion.parse(BuildConfig.VERSION_NAME)?.isBeta == true))
     }
     suspend fun updatesNow() = updates.first()
     suspend fun setUpdatesAuto(on: Boolean) = context.dataStore.edit { it[K.updatesAuto] = on }
+    suspend fun setUpdatesBeta(on: Boolean) = context.dataStore.edit { it[K.updatesBeta] = on }
     suspend fun setUpdatesLastCheck(at: Long) = context.dataStore.edit { it[K.updatesLastCheck] = at }
     /** The version whose patch notes were shown (or that the app first ran as); null on a fresh install. */
     val lastSeenVersion: Flow<String?> = context.dataStore.data.map { it[K.lastSeenVersion] }

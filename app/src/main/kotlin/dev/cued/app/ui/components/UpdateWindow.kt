@@ -32,6 +32,9 @@ import dev.cued.app.ui.theme.Teal
 import dev.cued.app.update.UpdateManager
 import dev.cued.core.changelog.Changelog
 
+/** Android refuses to install an older build over a newer one; said before a beta goes on and while one is running. */
+const val BACK_TO_STABLE = "Going back to an older stable version means uninstalling CUEd first, which clears its playlists and play counts."
+
 /**
  * The update window: patch notes with the download button inside it. Opened
  * from the home-screen banner (then Download also closes it) or from Settings →
@@ -78,12 +81,18 @@ fun UpdateWindow(vm: SettingsViewModel, closeOnDownload: Boolean, onDismiss: () 
             }
             Spacer(Modifier.height(12.dp))
             when (st) {
-                is UpdateManager.State.Available -> Row(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-                    Button(onClick = { vm.downloadUpdate(); if (closeOnDownload) onDismiss() }, modifier = Modifier.weight(1f)) {
-                        Text("Download v${st.release.version}" + if (st.release.apkSize > 0) " (${st.release.apkSize / 1024 / 1024} MB)" else "")
+                is UpdateManager.State.Available -> Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                    if (st.release.beta) Text("This is a beta: newest changes first, less tested. $BACK_TO_STABLE", style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(bottom = 8.dp))
+                    Row(Modifier.fillMaxWidth()) {
+                        Button(onClick = { vm.downloadUpdate(); if (closeOnDownload) onDismiss() }, modifier = Modifier.weight(1f)) {
+                            Text("Download v${st.release.version}" + if (st.release.apkSize > 0) " (${st.release.apkSize / 1024 / 1024} MB)" else "")
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(onClick = { vm.dismissUpdate(); onDismiss() }) { Text("Later") }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = { vm.dismissUpdate(); onDismiss() }) { Text("Later") }
+                    st.stable?.let { stable ->
+                        OutlinedButton(onClick = { vm.downloadUpdate(stable = true); if (closeOnDownload) onDismiss() }, modifier = Modifier.fillMaxWidth()) { Text("Get stable v${stable.version} instead") }
+                    }
                 }
                 is UpdateManager.State.Downloading -> Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
                     Text("Downloading v${st.release.version}… ${(st.progress * 100).toInt()}%", color = Muted, style = MaterialTheme.typography.bodySmall)

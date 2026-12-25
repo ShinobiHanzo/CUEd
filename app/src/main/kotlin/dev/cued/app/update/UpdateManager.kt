@@ -9,14 +9,18 @@ import androidx.core.content.FileProvider
 import dev.cued.app.BuildConfig
 import dev.cued.app.data.Settings
 import dev.cued.core.changelog.Changelog
+import dev.cued.core.update.AppVersion
+import dev.cued.core.update.UpdateChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -30,18 +34,23 @@ import java.security.MessageDigest
  * SHA-256 against the published checksum → hand the APK to Android's
  * installer. Talks only to api.github.com and the release asset host.
  *
+ * Two channels: everybody gets stable releases; with "Beta updates" on, betas
+ * are offered as well and the stable build stays there to pick instead.
+ *
  * Needs the repository to be public (or a read-only token in Settings) so
  * the Releases API answers without a login.
  */
 class UpdateManager(private val context: Context, private val settings: Settings, private val scope: CoroutineScope) {
 
-    data class Release(val tag: String, val version: String, val name: String, val notes: String, val publishedAt: String, val apkUrl: String, val apkName: String, val apkSize: Long, val shaUrl: String?)
+    /** [version] is for the screen: "0.3.6" or "0.3.6 beta 2". */
+    data class Release(val tag: String, val version: String, val beta: Boolean, val name: String, val notes: String, val publishedAt: String, val apkUrl: String, val apkName: String, val apkSize: Long, val shaUrl: String?)
 
     sealed class State {
         data object Idle : State()
         data object Checking : State()
         data class UpToDate(val current: String, val checkedAt: Long) : State()
-        data class Available(val release: Release) : State()
+        /** [stable] is set when [release] is a beta and a newer stable build could be installed instead. */
+        data class Available(val release: Release, val stable: Release? = null) : State()
         data class Downloading(val release: Release, val progress: Float) : State()
         data class Ready(val release: Release, val file: File) : State()
         data class Error(val message: String, val release: Release? = null) : State()
@@ -50,11 +59,21 @@ class UpdateManager(private val context: Context, private val settings: Settings
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
     private val json = Json { ignoreUnknownKeys = true }
-    val currentVersion: String = BuildConfig.VERSION_NAME.substringBefore('-')
+    private val installed = AppVersion.parse(BuildConfig.VERSION_NAME) ?: AppVersion(listOf(0))
+    /** For the screen: "0.3.6" or "0.3.6 beta 2". */
+    val currentVersion: String = installed.label
+    val runningBeta: Boolean = installed.isBeta
+
+    data class Channels(val stable: String?, val beta: String?)
+    private val _channels = MutableStateFlow<Channels?>(null)
+    /** The newest version on each channel at the last check; null before the first one. */
+    val channels: StateFlow<Channels?> = _channels
+    private var checking: Job? = null
 
     /** Once a day, if enabled. Silent on failure. */
     fun autoCheckIfDue() {
-        scope.launch {
+        if (checking?.isActive == true) return
+        checking = scope.launch {
             val s = settings.updatesNow()
             if (!s.autoCheck) return@launch
             if (System.currentTimeMillis() - s.lastCheckAt < 24 * 3600 * 1000L) return@launch
@@ -62,16 +81,26 @@ class UpdateManager(private val context: Context, private val settings: Settings
         }
     }
 
-    fun checkAsync() { scope.launch { check(quiet = false) } }
+    fun checkAsync() {
+        checking?.cancel()
+        checking = scope.launch { check(quiet = false) }
+    }
+
+    /** Switches the channel and looks again, so what is on offer always matches the switch. */
+    fun setBetas(on: Boolean) {
+        checking?.cancel()
+        checking = scope.launch { settings.setUpdatesBeta(on); check(quiet = false) }
+    }
 
     suspend fun check(quiet: Boolean) {
         if (_state.value is State.Downloading) return
         _state.value = State.Checking
-        val token = settings.updatesNow().githubToken
-        val result = withContext(Dispatchers.IO) { runCatching { fetchLatest(token) } }
+        val s = settings.updatesNow()
+        val result = withContext(Dispatchers.IO) { runCatching { fetchOffer(s.githubToken, s.betas) } }
         settings.setUpdatesLastCheck(System.currentTimeMillis())
-        result.onSuccess { rel ->
-            _state.value = if (rel == null || compareVersions(rel.version, currentVersion) <= 0) State.UpToDate(currentVersion, System.currentTimeMillis()) else State.Available(rel)
+        result.onSuccess { offer ->
+            _channels.value = Channels(offer.latestStable?.item?.version, offer.latestBeta?.item?.version)
+            _state.value = offer.newest?.let { State.Available(it.item, offer.stableInstead?.item) } ?: State.UpToDate(currentVersion, System.currentTimeMillis())
         }.onFailure { e ->
             dev.cued.app.util.DebugLog.w("update", "check failed", e)
             _state.value = if (quiet) State.Idle else State.Error(friendly(e))
@@ -87,36 +116,44 @@ class UpdateManager(private val context: Context, private val settings: Settings
         }
     }
 
-    private fun fetchLatest(token: String?): Release? {
-        val body = get("https://api.github.com/repos/$OWNER/$REPO/releases?per_page=10", token) ?: return null
-        val list = json.parseToJsonElement(body).jsonArray
-        var best: Release? = null
-        for (el in list) {
-            val o = el.jsonObject
-            if (o["draft"]?.jsonPrimitive?.content == "true") continue
-            val tag = o["tag_name"]?.jsonPrimitive?.content ?: continue
-            val version = tag.removePrefix("v")
-            val assets = o["assets"]?.jsonArray.orEmpty().map { it.jsonObject }
-            val apk = assets.firstOrNull { it["name"]?.jsonPrimitive?.content == "CUEd-$tag.apk" }
-                ?: assets.firstOrNull { it["name"]?.jsonPrimitive?.content?.endsWith(".apk") == true } ?: continue
-            val sha = assets.firstOrNull { it["name"]?.jsonPrimitive?.content?.endsWith(".apk.sha256") == true }
-            val rel = Release(
-                tag = tag, version = version,
-                name = o["name"]?.jsonPrimitive?.content ?: tag,
-                notes = o["body"]?.jsonPrimitive?.content.orEmpty(),
-                publishedAt = o["published_at"]?.jsonPrimitive?.content.orEmpty(),
-                apkUrl = apk["browser_download_url"]!!.jsonPrimitive.content,
-                apkName = apk["name"]!!.jsonPrimitive.content,
-                apkSize = apk["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
-                shaUrl = sha?.get("browser_download_url")?.jsonPrimitive?.content,
-            )
-            if (best == null || compareVersions(rel.version, best.version) > 0) best = rel
-        }
-        return best
+    /**
+     * GitHub's "latest" is always the newest stable release, so it is asked for by itself: a long
+     * run of betas can never push the stable one out of the list.
+     */
+    private fun fetchOffer(token: String?, betas: Boolean): UpdateChannel.Offer<Release> {
+        val api = "https://api.github.com/repos/$OWNER/$REPO/releases"
+        val found = ArrayList<JsonObject>()
+        get("$api/latest", token)?.let { found += json.parseToJsonElement(it).jsonObject }
+        if (betas) get("$api?per_page=30", token)?.let { body -> json.parseToJsonElement(body).jsonArray.forEach { found += it.jsonObject } }
+        return UpdateChannel.pick(installed, found.mapNotNull(::listed), betas)
     }
 
-    fun downloadAsync() {
-        val rel = (_state.value as? State.Available)?.release ?: (_state.value as? State.Error)?.release ?: return
+    /** Null for drafts, tags that are not a CUEd version, and releases without an APK. */
+    private fun listed(o: JsonObject): UpdateChannel.Listed<Release>? {
+        if (o["draft"]?.jsonPrimitive?.content == "true") return null
+        val tag = o["tag_name"]?.jsonPrimitive?.content ?: return null
+        val version = AppVersion.parse(tag) ?: return null
+        val prerelease = o["prerelease"]?.jsonPrimitive?.content == "true"
+        val assets = o["assets"]?.jsonArray.orEmpty().map { it.jsonObject }
+        val apk = assets.firstOrNull { it["name"]?.jsonPrimitive?.content == "CUEd-$tag.apk" }
+            ?: assets.firstOrNull { it["name"]?.jsonPrimitive?.content?.endsWith(".apk") == true } ?: return null
+        val sha = assets.firstOrNull { it["name"]?.jsonPrimitive?.content?.endsWith(".apk.sha256") == true }
+        return UpdateChannel.Listed(version, prerelease, Release(
+            tag = tag, version = version.label, beta = prerelease || version.isBeta,
+            name = o["name"]?.jsonPrimitive?.content ?: tag,
+            notes = o["body"]?.jsonPrimitive?.content.orEmpty(),
+            publishedAt = o["published_at"]?.jsonPrimitive?.content.orEmpty(),
+            apkUrl = apk["browser_download_url"]!!.jsonPrimitive.content,
+            apkName = apk["name"]!!.jsonPrimitive.content,
+            apkSize = apk["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
+            shaUrl = sha?.get("browser_download_url")?.jsonPrimitive?.content,
+        ))
+    }
+
+    /** [stable]: take the stable build that is on offer beside the beta. */
+    fun downloadAsync(stable: Boolean = false) {
+        val on = _state.value as? State.Available
+        val rel = (if (stable) on?.stable else on?.release) ?: (_state.value as? State.Error)?.release ?: return
         scope.launch {
             _state.value = State.Downloading(rel, 0f)
             val r = withContext(Dispatchers.IO) { runCatching { download(rel) } }
@@ -182,17 +219,17 @@ class UpdateManager(private val context: Context, private val settings: Settings
      */
     suspend fun whatsNew(): WhatsNew? {
         val last = settings.lastSeenVersion.first()
-        if (last == null) { settings.setLastSeenVersion(currentVersion); return null }
-        if (Changelog.compare(last, currentVersion) >= 0) return null
-        val sections = Changelog.between(changelog(), last, currentVersion)
-        if (sections.isEmpty()) { settings.setLastSeenVersion(currentVersion); return null }
-        return WhatsNew(last, currentVersion, Changelog.render(sections))
+        if (last == null) { settings.setLastSeenVersion(installed.base); return null }
+        if (Changelog.compare(last, installed.base) >= 0) return null
+        val sections = Changelog.between(changelog(), last, installed.base)
+        if (sections.isEmpty()) { settings.setLastSeenVersion(installed.base); return null }
+        return WhatsNew(last, installed.base, Changelog.render(sections))
     }
 
     /** The running version's own notes, for Settings → What's new. */
-    fun notesForCurrent(): String = Changelog.render(Changelog.between(changelog(), null, currentVersion).take(3))
+    fun notesForCurrent(): String = Changelog.render(Changelog.between(changelog(), null, installed.base).take(3))
 
-    suspend fun markSeen() = settings.setLastSeenVersion(currentVersion)
+    suspend fun markSeen() = settings.setLastSeenVersion(installed.base)
 
     private fun open(url: String, token: String?): HttpURLConnection {
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -230,16 +267,5 @@ class UpdateManager(private val context: Context, private val settings: Settings
         const val OWNER = "ShinobiHanzo"
         const val REPO = "CUEd"
         const val RELEASES_URL = "https://github.com/$OWNER/$REPO/releases"
-
-        /** Compares dotted versions numerically; suffixes after '-' are ignored. */
-        fun compareVersions(a: String, b: String): Int {
-            fun parts(v: String) = v.substringBefore('-').removePrefix("v").split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
-            val pa = parts(a); val pb = parts(b)
-            for (i in 0 until maxOf(pa.size, pb.size)) {
-                val d = (pa.getOrNull(i) ?: 0).compareTo(pb.getOrNull(i) ?: 0)
-                if (d != 0) return d
-            }
-            return 0
-        }
     }
 }

@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.cued.app.data.ScrubberMode
 import dev.cued.app.ui.SettingsViewModel
+import dev.cued.app.ui.components.BACK_TO_STABLE
 import dev.cued.app.ui.components.SectionHeader
 import dev.cued.app.ui.theme.Muted
 import dev.cued.core.mix.CrossfadeCurve
@@ -340,6 +341,7 @@ private fun DebugBlock(vm: SettingsViewModel) {
 private fun UpdateBlock(vm: SettingsViewModel, onWhatsNew: () -> Unit) {
     val st by vm.update.collectAsState()
     val us by vm.updateSettings.collectAsState()
+    val channels by vm.updateChannels.collectAsState()
     val context = LocalContext.current
     var token by remember(us.githubToken) { mutableStateOf(us.githubToken.orEmpty()) }
     Column(Modifier.padding(horizontal = 16.dp)) {
@@ -347,14 +349,19 @@ private fun UpdateBlock(vm: SettingsViewModel, onWhatsNew: () -> Unit) {
             Text("Installed: v${vm.currentVersion}", style = MaterialTheme.typography.labelLarge)
             TextButton(onClick = onWhatsNew) { Text("What's new") }
         }
+        channels?.let { c ->
+            val line = listOfNotNull(c.stable?.let { "Stable: v$it" }, if (us.betas) "Beta: " + (c.beta?.let { "v$it" } ?: "none newer than stable") else null)
+            if (line.isNotEmpty()) Text(line.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = Muted)
+        }
         when (val s = st) {
             UpdateManager.State.Idle -> TextButton(onClick = { vm.checkForUpdate() }) { Text("Check for updates") }
             UpdateManager.State.Checking -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Text("  Checking GitHub…", color = Muted) }
-            is UpdateManager.State.UpToDate -> Row(verticalAlignment = Alignment.CenterVertically) { Text("You're on the latest version.", color = Muted); TextButton(onClick = { vm.checkForUpdate() }) { Text("Check again") } }
+            is UpdateManager.State.UpToDate -> Row(verticalAlignment = Alignment.CenterVertically) { Text(if (vm.runningBeta && !us.betas) "No newer stable version yet." else "You're on the latest version.", color = Muted); TextButton(onClick = { vm.checkForUpdate() }) { Text("Check again") } }
             is UpdateManager.State.Available -> {
                 Text("v${s.release.version} is available (${s.release.apkSize / 1024 / 1024} MB)", color = Teal, style = MaterialTheme.typography.titleSmall)
                 if (s.release.notes.isNotBlank()) Text(s.release.notes.lines().take(12).joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(vertical = 4.dp))
                 Row { Button(onClick = onWhatsNew) { Text("What's new & download") }; TextButton(onClick = { vm.dismissUpdate() }) { Text("Later") } }
+                s.stable?.let { stable -> TextButton(onClick = { vm.downloadUpdate(stable = true) }) { Text("Get stable v${stable.version} instead") } }
             }
             is UpdateManager.State.Downloading -> {
                 Text("Downloading v${s.release.version}…", color = Muted)
@@ -373,7 +380,9 @@ private fun UpdateBlock(vm: SettingsViewModel, onWhatsNew: () -> Unit) {
                 Row { TextButton(onClick = { vm.checkForUpdate() }) { Text("Retry") }; if (s.release != null) TextButton(onClick = { vm.downloadUpdate() }) { Text("Download again") } }
             }
         }
-        ToggleRow("Check automatically", "Once a day when the app opens. One request to api.github.com.", us.autoCheck) { vm.setUpdatesAuto(it) }
+        ToggleRow("Check automatically", "Once a day when the app opens. One or two requests to api.github.com.", us.autoCheck) { vm.setUpdatesAuto(it) }
+        ToggleRow("Beta updates", "On: new builds are offered as soon as they are made, with the stable version beside them. Off: stable versions only.", us.betas) { vm.setUpdatesBeta(it) }
+        if (vm.runningBeta) Text("You're running a beta. " + (if (us.betas) "" else "CUEd moves to the next stable version when it is out. ") + BACK_TO_STABLE, style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(bottom = 6.dp))
         OutlinedTextField(value = token, onValueChange = { token = it }, singleLine = true, label = { Text("GitHub token (optional: lets Report a bug post straight from the app)") }, modifier = Modifier.fillMaxWidth(),
             trailingIcon = { TextButton(onClick = { vm.setGithubToken(token) }) { Text("Save") } })
         Text("Token scope: fine-grained with Issues: write on ShinobiHanzo/CUEd, or classic public_repo. Stored only on this phone.", style = MaterialTheme.typography.bodySmall, color = Muted)

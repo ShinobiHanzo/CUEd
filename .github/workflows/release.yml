@@ -1,15 +1,21 @@
 name: Release
 
-# Push a tag like v0.1.0, or run manually from a branch with a tag name (the
-# tag is created on that branch's head if it does not exist yet), to build a
-# signed release APK and publish it on the GitHub Releases page.
+# Push a tag, or run manually from a branch with a tag name (the tag is created
+# on that branch's head if it does not exist yet), to build a signed release APK
+# and publish it on the GitHub Releases page.
+#
+#   beta-0.3.6-1   first beta of 0.3.6: a pre-release, offered only to people who
+#                  switched on Beta updates. "Latest" stays on the stable build.
+#   v0.3.6         stable: offered to everybody and used by the site.
+#
+# See docs/releasing.md for when to use which, and why beta tags look like that.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "beta-*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to release, e.g. v0.1.0 (created at this branch's head if missing)"
+        description: "beta-0.3.6-1 for a beta, v0.3.6 for stable (created at this branch's head if missing)"
         required: true
 
 permissions:
@@ -34,11 +40,23 @@ jobs:
 
       - name: Resolve version
         id: ver
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "name=${tag#v}" >> "$GITHUB_OUTPUT"
-          echo "code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          if [[ "$TAG" =~ ^beta-([0-9]+(\.[0-9]+)+)-([0-9]+)$ ]]; then
+            base="${BASH_REMATCH[1]}"; name="$base-beta.${BASH_REMATCH[3]}"; beta=true
+            if git rev-parse -q --verify "refs/tags/v$base" > /dev/null; then
+              echo "::error::v$base is already out, so a beta of it would never be offered. Use the next version."; exit 1
+            fi
+          elif [[ "$TAG" =~ ^v([0-9]+(\.[0-9]+)+)$ ]]; then
+            base="${BASH_REMATCH[1]}"; name="$base"; beta=false
+          else
+            echo "::error::Tag '$TAG' is neither v1.2.3 (stable) nor beta-1.2.3-4 (beta)"; exit 1
+          fi
+          {
+            echo "tag=$TAG"; echo "base=$base"; echo "name=$name"; echo "beta=$beta"
+            echo "code=${{ github.run_number }}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Decode signing key (if secrets are configured)
         id: key
@@ -73,7 +91,7 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/CUEd-${{ steps.ver.outputs.tag }}.apk"
           # Stable name so https://github.com/.../releases/latest/download/CUEd.apk always points at the newest build.
-          cp app/build/outputs/apk/release/app-release.apk "dist/CUEd.apk"
+          if [ "${{ steps.ver.outputs.beta }}" = "false" ]; then cp app/build/outputs/apk/release/app-release.apk "dist/CUEd.apk"; fi
           (cd dist && sha256sum "CUEd-${{ steps.ver.outputs.tag }}.apk" > "CUEd-${{ steps.ver.outputs.tag }}.apk.sha256")
           cat dist/*.sha256
 
@@ -82,11 +100,17 @@ jobs:
           {
             echo "## CUEd ${{ steps.ver.outputs.tag }}"
             echo
+            inapp="Already have CUEd? Settings → Updates installs this in-app."
+            if [ "${{ steps.ver.outputs.beta }}" = "true" ]; then
+              inapp="From 0.3.6 on, Settings → Updates → Beta updates brings the next ones in-app."
+              echo "> **Beta.** Newest changes first, less tested. It installs over your current CUEd and keeps your library. The stable version is [here](https://github.com/${{ github.repository }}/releases/latest); going back to an older one means uninstalling CUEd first."
+              echo
+            fi
             echo "Offline Android music player: two-deck crossfade, optional tempo-matched blends, spectrograph scrubber, smart lists, spotdl downloads (Termux or LAN companion), QR/NFC/local sharing, car mode, voice control."
             echo
-            echo "**Install:** download the APK below, open it on the phone, allow installs from your browser/file manager. minSdk 26 (Android 8.0). Already have CUEd? Settings → Updates installs this in-app."
+            echo "**Install:** download the APK below, open it on the phone, allow installs from your browser/file manager. minSdk 26 (Android 8.0). $inapp"
             echo
-            ver="${{ steps.ver.outputs.name }}"
+            ver="${{ steps.ver.outputs.base }}"
             if grep -q "^## $ver" CHANGELOG.md; then
               echo "### What's new"
               awk -v v="$ver" '$0 ~ "^## "v"$" {on=1; next} /^## / {if (on) exit} on' CHANGELOG.md
@@ -109,8 +133,9 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: CUEd ${{ steps.ver.outputs.tag }}
           body_path: notes.md
-          # Not marked pre-release so /releases/latest resolves to it (the in-app updater and the site rely on that).
-          prerelease: false
+          # /releases/latest must always be the newest stable build: the in-app updater, the site and the QR code rely on it.
+          prerelease: ${{ steps.ver.outputs.beta == 'true' }}
+          make_latest: ${{ steps.ver.outputs.beta == 'true' && 'false' || 'true' }}
           generate_release_notes: true
           files: |
             dist/*.apk

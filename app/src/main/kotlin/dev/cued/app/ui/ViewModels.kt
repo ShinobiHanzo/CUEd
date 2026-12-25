@@ -701,7 +701,10 @@ class SettingsViewModel(private val graph: Graph) : ViewModel() {
     val updateSettings: StateFlow<UpdateSettings> = graph.settings.updates.stateIn(viewModelScope, SharingStarted.Eagerly, UpdateSettings(true, 0L, null))
     val currentVersion: String get() = graph.updates.currentVersion
     fun checkForUpdate() = graph.updates.checkAsync()
-    fun downloadUpdate() = graph.updates.downloadAsync()
+    val updateChannels: StateFlow<UpdateManager.Channels?> = graph.updates.channels
+    val runningBeta: Boolean get() = graph.updates.runningBeta
+    fun setUpdatesBeta(on: Boolean) = graph.updates.setBetas(on)
+    fun downloadUpdate(stable: Boolean = false) = graph.updates.downloadAsync(stable)
     fun dismissUpdate() = graph.updates.dismiss()
     fun canInstall() = graph.updates.canInstall()
     fun unknownSourcesIntent() = graph.updates.unknownSourcesIntent()

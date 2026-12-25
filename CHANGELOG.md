@@ -13,6 +13,8 @@ so keep them short and written for the person holding the phone.
 - **Check names** (Library → Tracks) lists songs already saved under a wrong name or saved twice.
   You tick what to change; nothing is renamed or deleted by itself.
 - "(Extended Mix)", "(Radio Edit)" and "(Clean)" stay in the title.
+- **Beta updates.** Settings → Updates has a switch for getting new builds as soon as they are made.
+  The stable version stays on offer beside them, and with the switch off you only get stable ones.
 
 ## 0.3.5
 
