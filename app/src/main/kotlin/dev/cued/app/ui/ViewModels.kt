@@ -319,6 +319,7 @@ class DownloadViewModel(private val graph: Graph) : ViewModel() {
     fun redownload(source: String) = graph.downloads.enqueue(source, again = true)
     fun downloadAnyway(id: Long) = graph.downloads.downloadAnyway(id)
     fun retry(id: Long) = graph.downloads.retry(id)
+    fun tryNow() = graph.downloads.tryNow()
     fun remove(id: Long) = graph.downloads.remove(id)
     fun clearFinished() = graph.downloads.clearFinished()
     fun setBackend(b: DownloadBackend) = viewModelScope.launch { graph.settings.setDownloadBackend(b) }

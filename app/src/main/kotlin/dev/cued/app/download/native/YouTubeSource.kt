@@ -29,20 +29,15 @@ class YouTubeSource {
 
     fun search(query: String, limit: Int = 8): List<Matcher.Candidate> {
         val extractor = ServiceList.YouTube.getSearchExtractor(query, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS), "")
-        extractor.fetchPage()
+        YouTubeGate.watch { extractor.fetchPage() }
         return extractor.initialPage.items.filterIsInstance<StreamInfoItem>().take(limit).map {
             Matcher.Candidate(it.url, it.name, it.uploaderName ?: "", it.duration.toInt().takeIf { d -> d > 0 })
         }
     }
 
     /** [preferM4a]: pick an AAC stream when one exists (no transcode needed for m4a output); otherwise the best bitrate wins. */
-    fun info(url: String, preferM4a: Boolean = true): Pair<StreamInfo, AudioStream> {
-        val info = try { StreamInfo.getInfo(ServiceList.YouTube, url) } catch (e: org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException) {
-            val m = e.message.orEmpty()
-            if (m.contains("not a bot", true) || m.contains("Sign in", true) || m.contains("reloaded", true))
-                throw IllegalStateException("YouTube is challenging this network (\"$m\"). This usually clears on another network (mobile data vs Wi-Fi) or after updating CUEd, whose YouTube client follows the NewPipe project's.", e)
-            throw e
-        }
+    fun info(url: String, preferM4a: Boolean = true, fresh: Boolean = false): Pair<StreamInfo, AudioStream> {
+        val info = video(url, fresh)
         val audio = info.audioStreams
             .filter { it.isUrl && it.content.isNotBlank() }
             .sortedWith(compareByDescending<AudioStream> { preferM4a && it.format == org.schabi.newpipe.extractor.MediaFormat.M4A }.thenByDescending { it.averageBitrate })
@@ -51,9 +46,22 @@ class YouTubeSource {
         return info to audio
     }
 
+    /**
+     * The video page, remembered for a while: playing a song from the feed and downloading it, or
+     * reading its credits, is one question to YouTube instead of several.
+     */
+    private fun video(url: String, fresh: Boolean = false): StreamInfo {
+        val key = SourceLinks.trackKey(url) ?: url
+        val now = System.currentTimeMillis()
+        if (!fresh) synchronized(recent) { recent[key]?.takeIf { now - it.first in 0 until RECENT_MS }?.let { return it.second } }
+        val info = YouTubeGate.video { StreamInfo.getInfo(ServiceList.YouTube, url) }
+        synchronized(recent) { recent.remove(key); recent[key] = now to info; if (recent.size > 20) recent.remove(recent.keys.first()) }
+        return info
+    }
+
     /** What YouTube says about a video, without picking a stream: enough to work out whose song it is. */
     fun describe(url: String): Described {
-        val info = StreamInfo.getInfo(ServiceList.YouTube, url)
+        val info = video(url)
         return Described(info.name, info.uploaderName, info.duration.toInt().takeIf { it > 0 }, info.description?.content)
     }
 
@@ -94,7 +102,10 @@ class YouTubeSource {
                 try {
                     val code = conn.responseCode
                     if (code == 416) break
-                    check(code == 206 || code == 200) { "HTTP $code from YouTube" }
+                    if (code != 206 && code != 200) {
+                        synchronized(recent) { recent.clear() } // the remembered address may have expired: a retry asks again
+                        error("HTTP $code from YouTube")
+                    }
                     if (total < 0) {
                         total = conn.getHeaderField("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: conn.contentLengthLong.takeIf { code == 200 } ?: -1L
                     }
@@ -117,6 +128,9 @@ class YouTubeSource {
 
     companion object {
         private const val CHUNK = 8L * 1024 * 1024
+        /** Well under the six hours or so that a stream address lives. */
+        private const val RECENT_MS = 30 * 60_000L
+        private val recent = LinkedHashMap<String, Pair<Long, StreamInfo>>()
         @Volatile private var inited = false
         @Synchronized fun ensureInit() {
             if (!inited) { NewPipe.init(NewPipeHttp(), Localization("en", "US"), ContentCountry("US")); inited = true }

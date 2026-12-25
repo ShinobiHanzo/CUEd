@@ -198,6 +198,7 @@ fun DownloadsScreen(vm: DownloadViewModel, initialSource: String? = null, onSour
                                 TextButton(onClick = { vm.retry(j.id) }) { Text("Retry") }
                                 TextButton(onClick = { bugs.open(dev.cued.app.support.BugReporter.Prefill(title = "Download failed: ${(j.message ?: "unknown error").take(80)}", description = "Source: ${j.source}\nBackend: ${j.backend}\nError: ${j.message}\n\nWhat I expected: ")) }) { Text("Report") }
                             }
+                            if (DownloadManager.waitsForYouTube(j)) TextButton(onClick = { vm.tryNow() }) { Text("Try now") }
                             if (DownloadManager.endedWithCopy(j)) TextButton(onClick = { vm.downloadAnyway(j.id) }) { Text("Download anyway") }
                             IconButton(onClick = { vm.remove(j.id) }) { Icon(Icons.Default.Close, contentDescription = "Remove from list") }
                         }

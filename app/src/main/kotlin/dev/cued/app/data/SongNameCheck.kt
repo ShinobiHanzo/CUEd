@@ -8,6 +8,7 @@ import dev.cued.app.data.db.TrackEntity
 import dev.cued.app.download.DownloadManager
 import dev.cued.app.download.DownloadManager.Companion.asOwned
 import dev.cued.app.download.native.Tagger
+import dev.cued.app.download.native.YouTubeBlocked
 import dev.cued.app.download.native.YouTubeSource
 import dev.cued.app.tagging.TrackFile
 import dev.cued.app.util.DebugLog
@@ -148,12 +149,12 @@ class SongNameCheck(private val graph: Graph) {
         return gone.map { it.gone.id }
     }
 
-    /** Runs [lookUp] over [tracks]; a song that cannot be checked is counted, not fatal. */
+    /** Runs [lookUp] over [tracks]; a song that cannot be checked is counted, not fatal. Once YouTube refuses the network the rest is left for later. */
     suspend fun lookUpAll(tracks: List<TrackEntity>, onProgress: (Int) -> Unit, onAnswer: (TrackEntity, NameAudit.Fix?) -> Unit): Int {
         var failed = 0
         for ((i, t) in tracks.withIndex()) {
             onProgress(i)
-            try { onAnswer(t, lookUp(t)) } catch (e: CancellationException) { throw e } catch (e: Exception) { failed++; DebugLog.w(TAG, "lookup failed for #${t.id}", e) }
+            try { onAnswer(t, lookUp(t)) } catch (e: CancellationException) { throw e } catch (e: YouTubeBlocked) { return failed + tracks.size - i } catch (e: Exception) { failed++; DebugLog.w(TAG, "lookup failed for #${t.id}", e) }
         }
         return failed
     }

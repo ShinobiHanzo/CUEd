@@ -3,6 +3,8 @@ package dev.cued.app.download
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -14,6 +16,8 @@ import dev.cued.app.data.DownloadBackend
 import dev.cued.app.data.db.DownloadJobEntity
 import dev.cued.app.data.db.PlaylistTrackEntity
 import dev.cued.app.data.db.TrackEntity
+import dev.cued.app.download.native.YouTubeBlocked
+import dev.cued.app.download.native.YouTubeGate
 import dev.cued.core.download.Duplicates
 import dev.cued.core.download.SongNames
 import dev.cued.core.feed.ReleaseFeed
@@ -21,6 +25,7 @@ import dev.cued.core.library.Discography
 import dev.cued.core.share.SourceLinks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -47,7 +52,22 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
     /** Jobs a worker in this process is actually running; a RUNNING row outside this set is an orphan. */
     private val activeJobs = java.util.Collections.synchronizedSet(HashSet<Long>())
 
-    init { graph.appScope.launch { recoverOrphans() } }
+    /** Wakes the queue when YouTube may be asked again. */
+    private var wake: Job? = null
+
+    init {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        YouTubeGate.network = { cm.activeNetwork?.toString() }
+        // Another network may be welcome where the last one was refused: carry on without a tap.
+        runCatching {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    if (YouTubeGate.holding) graph.appScope.launch { delay(2_000); pump() }
+                }
+            })
+        }.onFailure { DebugLog.w(TAG, "no network callback; a refused queue waits for its timer", it) }
+        graph.appScope.launch { recoverOrphans() }
+    }
 
     /**
      * Rows left RUNNING by a killed process or by the old progress race have no
@@ -170,9 +190,30 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
         }
     }
 
+    /** YouTube refused the network: the job goes back in the queue instead of failing, and the queue waits. */
+    private suspend fun putBack(jobId: Long) {
+        activeJobs -= jobId
+        db.downloads().byId(jobId)?.let { db.downloads().update(it.copy(status = STATUS_QUEUED, progress = 0f, message = YOUTUBE_WAIT, finishedAt = null)) }
+    }
+
+    /** Leaves the YouTube jobs queued, says until when, and comes back then. */
+    private suspend fun holdForYouTube(waitMs: Long) {
+        val at = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(System.currentTimeMillis() + waitMs))
+        db.downloads().setQueuedMessage(DownloadBackend.BUILT_IN.name, "$YOUTUBE_WAIT. Next try at $at, or when you switch network")
+        wake?.cancel()
+        wake = graph.appScope.launch { delay(waitMs + 500); pump() }
+    }
+
+    /** "Try now" on a waiting job. At most one attempt a minute goes out, however often it is tapped. */
+    fun tryNow() { YouTubeGate.tryNow(); pump() }
+
     private suspend fun drain() {
         while (true) {
-            val job = db.downloads().pending().firstOrNull { it.status == STATUS_QUEUED } ?: return
+            val queued = db.downloads().pending().filter { it.status == STATUS_QUEUED }
+            if (queued.isEmpty()) return
+            val wait = YouTubeGate.waitMs()
+            if (wait == 0L) db.downloads().clearQueuedMessage(YOUTUBE_WAIT)
+            val job = queued.firstOrNull { wait == 0L || it.backend != DownloadBackend.BUILT_IN.name } ?: return holdForYouTube(wait)
             val settings = graph.settings.downloadNow()
             val backend = runCatching { DownloadBackend.valueOf(job.backend) }.getOrDefault(settings.backend)
             db.downloads().update(job.copy(status = STATUS_RUNNING, message = "Resolving link…"))
@@ -211,6 +252,7 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
                 val expandedResult = runCatching { native.expand(source) }
                 if (expandedResult.isFailure) {
                     val e = expandedResult.exceptionOrNull()
+                    if (e is YouTubeBlocked) { putBack(job.id); continue }
                     DebugLog.e(TAG, "job #${job.id} expand failed", e)
                     db.downloads().update(job.copy(status = STATUS_FAILED, message = e?.message ?: e.toString(), finishedAt = System.currentTimeMillis()))
                     continue
@@ -233,6 +275,8 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
                 }
             }
             result.onFailure { e ->
+                // A refused search can surface as "no match", so the gate is asked as well.
+                if (e is YouTubeBlocked || (backend == DownloadBackend.BUILT_IN && YouTubeGate.waitMs() > 0)) { putBack(job.id); return@onFailure }
                 Log.w(TAG, "download failed", e)
                 DebugLog.e(TAG, "job #${job.id} failed: ${e.message}", e)
                 db.downloads().finish(job.id, STATUS_FAILED, db.downloads().byId(job.id)?.progress ?: 0f, e.message ?: e.toString(), System.currentTimeMillis())
@@ -384,6 +428,9 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
         const val RELATIVE_DIR = "Music/CUEd"
         /** How the message of a job starts that ended because the song was already here. */
         private const val ALREADY_HAVE = "Already in your library"
+        /** How the message of a job starts that waits because YouTube refused the network. */
+        private const val YOUTUBE_WAIT = "YouTube refused this network"
+        fun waitsForYouTube(j: DownloadJobEntity) = j.status == STATUS_QUEUED && j.message?.startsWith(YOUTUBE_WAIT) == true
         fun endedWithCopy(j: DownloadJobEntity) = j.status == STATUS_DONE && j.message?.startsWith(ALREADY_HAVE) == true
 
         fun DownloadJobEntity.asRequest() = Duplicates.Request(source, title, artist)

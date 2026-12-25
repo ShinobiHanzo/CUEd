@@ -3,6 +3,16 @@
 The sections below are shown in the app after an update (side menu → Settings → Updates → What's new),
 so keep them short and written for the person holding the phone.
 
+## 0.3.7
+
+- **Fewer "Sign in to confirm you're not a bot" failures.** The built-in downloader now uses the
+  current version of its YouTube library, which dropped the kind of request YouTube was refusing.
+- **A refused download waits instead of failing.** If YouTube still turns your network away, the
+  queue says when it tries again, and carries on by itself when you switch between Wi-Fi and mobile
+  data. *Try now* sends one attempt right away.
+- Playing a song from the feed and downloading it asks YouTube once instead of twice.
+- Songs from videos marked "made for kids" can't be downloaded for now.
+
 ## 0.3.6
 
 - **Downloads get the right artist.** YouTube's channel name ("Release", "bbnogames") is now the last

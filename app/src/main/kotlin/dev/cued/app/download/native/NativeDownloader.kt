@@ -48,12 +48,12 @@ class NativeDownloader(private val context: Context, spotifyClientId: String?, s
             }
             (link.platform == Platform.YOUTUBE || link.platform == Platform.YOUTUBE_MUSIC) && link.type == LinkType.PLAYLIST -> {
                 val ex = org.schabi.newpipe.extractor.ServiceList.YouTube.getPlaylistExtractor(link.url)
-                ex.fetchPage()
+                YouTubeGate.watch { ex.fetchPage() }
                 val items = ArrayList<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
                 var page = ex.initialPage
                 items += page.items.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
                 var guard = 0
-                while (page.hasNextPage() && items.size < 300 && guard++ < 10) { page = ex.getPage(page.nextPage); items += page.items.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>() }
+                while (page.hasNextPage() && items.size < 300 && guard++ < 10) { val next = page.nextPage; page = YouTubeGate.watch { ex.getPage(next) }; items += page.items.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>() }
                 // No artist: a playlist item only knows its channel, which is not one. The job works it out.
                 LinkResolver.Result.Expanded(items.map { LinkResolver.Item(it.url, it.name, null, it.thumbnails.maxByOrNull { th -> th.width }?.url) }, "YouTube playlist \"${ex.name}\": ${items.size} videos", playlistName = ex.name)
             }
@@ -258,7 +258,7 @@ class NativeDownloader(private val context: Context, spotifyClientId: String?, s
             cands.take(3).forEach { out.append("  ${it.title} · ${it.uploader} · ${it.durationSec}s\n") }
             val best = Matcher.best(Matcher.Wanted("Around the World", listOf("Daft Punk"), 429), cands)
             out.append("match: ${best?.candidate?.title ?: "none"} (score ${"%.1f".format(best?.score ?: 0f)})\n")
-            best?.let { val (_, s) = youtube.info(it.candidate.id); out.append("stream: ${s.format?.name} ${s.averageBitrate} kbps · url ok\n") }
+            best?.let { val (_, s) = youtube.info(it.candidate.id, fresh = true); out.append("stream: ${s.format?.name} ${s.averageBitrate} kbps · url ok\n") }
             runCatching { spotify.track("0DiWol3AO6WpXZgp0goxAV") }.onSuccess { out.append("spotify embed: ${it.artists} - ${it.title}\n") }.onFailure { out.append("spotify embed: FAILED ${it.message}\n") }
             out.append("OK")
         }.onFailure { out.append("FAILED: ${it}\n${it.stackTrace.take(6).joinToString("\n")}"); DebugLog.e(TAG, "self-test failed", it) }

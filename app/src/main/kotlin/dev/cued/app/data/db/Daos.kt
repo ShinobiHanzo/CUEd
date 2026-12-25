@@ -262,6 +262,12 @@ interface DownloadJobDao {
     @Query("SELECT * FROM download_jobs WHERE status = 'RUNNING'")
     suspend fun running(): List<DownloadJobEntity>
 
+    @Query("UPDATE download_jobs SET message = :message WHERE status = 'QUEUED' AND backend = :backend")
+    suspend fun setQueuedMessage(backend: String, message: String?)
+
+    @Query("UPDATE download_jobs SET message = NULL WHERE status = 'QUEUED' AND message LIKE :start || '%'")
+    suspend fun clearQueuedMessage(start: String)
+
     @Query("UPDATE download_jobs SET artworkUrl = :url WHERE id = :id")
     suspend fun setArtwork(id: Long, url: String?)
 

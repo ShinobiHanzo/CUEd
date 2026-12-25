@@ -143,11 +143,18 @@ some other way you can set the source link from the track menu.
 
 ## When YouTube says "Sign in to confirm you're not a bot"
 
-That message comes from YouTube's web client. CUEd's built-in downloader uses
-NewPipeExtractor, which (from v0.26) takes streams from YouTube's Android and
-Vision OS clients instead, so updating CUEd is the first fix. If it still happens,
-it is the network: try mobile data instead of Wi-Fi (or the other way round), as
-YouTube challenges some IP ranges. The error in the app says which it is.
+YouTube refuses the network you are on, not the song or the app. Two things matter:
+
+- **Update CUEd.** Up to 0.3.6 the built-in downloader first asked in a way YouTube now often
+  refuses, and gave up when it did. From 0.3.7 it uses a NewPipeExtractor version without that
+  request. Videos marked "made for kids" cannot be fetched this way.
+- **Give it time, or change network.** YouTube still turns away some networks (shared or hotel
+  Wi-Fi, VPNs). The queue then waits instead of failing: it tries again after 15 minutes, then
+  after longer pauses up to six hours, and at once when you switch between Wi-Fi and mobile data.
+  *Try now* on a waiting job sends one attempt, at most one a minute. While it waits, nothing
+  else in CUEd asks YouTube for videos either.
+
+CUEd does not try to get past the check itself.
 
 ## Termux: "libpython3.13.so not found"
 
