@@ -33,6 +33,14 @@ length within 3 seconds. The job then reads *Already in your library* and offers
 Live, remix, acoustic, extended, radio edit and similar versions are different songs
 (`core/download/Recording.kt`).
 
+**A list of songs.** *Paste a list of songs* on the Downloads screen takes one song per line, as
+`Artist - Title` or a link to the song. Numbering, bullets, tracklist times and labels such as
+*(Official Video)* are dropped, columns copied from a spreadsheet work, and *Title comes first* reads
+`Title - Artist`. Before anything is queued the sheet shows how each line was read; a line with no
+separator, or a link to a playlist or album, is left out and shown. With a playlist name the songs go
+into that playlist in the list's order. Without one, songs you already have or that are already waiting
+are skipped. The rules are in `core/download/SongList.kt`.
+
 **Songs saved before 0.3.6.** Library → Tracks → **Check names** lists wrong artists and songs saved
 twice. It works offline from the download list, the release feed's track lists and the link inside
 each file; the rest can be looked up on YouTube. Only ticked songs change. A rename that leaves the

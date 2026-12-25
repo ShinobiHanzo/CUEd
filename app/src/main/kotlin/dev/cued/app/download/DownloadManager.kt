@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import androidx.room.withTransaction
 import dev.cued.app.util.DebugLog
 import dev.cued.app.Graph
 import dev.cued.app.data.DownloadBackend
@@ -19,6 +20,7 @@ import dev.cued.app.data.db.TrackEntity
 import dev.cued.app.download.native.YouTubeBlocked
 import dev.cued.app.download.native.YouTubeGate
 import dev.cued.core.download.Duplicates
+import dev.cued.core.download.SongList
 import dev.cued.core.download.SongNames
 import dev.cued.core.feed.ReleaseFeed
 import dev.cued.core.library.Discography
@@ -151,6 +153,39 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
         }
     }
 
+    /**
+     * A pasted list: one job per song, in order. With [playlistName] every song takes its slot in that
+     * playlist, as for a playlist link. Without one, songs already here or already waiting are left out,
+     * so a long list does not ask YouTube about each of them.
+     */
+    fun enqueueList(songs: List<SongList.Entry>, playlistName: String?) {
+        if (songs.isEmpty()) return
+        graph.appScope.launch {
+            val backend = graph.settings.downloadNow().backend
+            queueLock.withLock {
+                var wanted = songs
+                val note = StringBuilder("${songs.size} on the list")
+                if (playlistName == null) {
+                    val owned = HashSet<String>()
+                    for (t in ownedMusic()) { owned += SongList.key("", t.title, t.artist); SourceLinks.trackKey(t.sourceLink)?.let(owned::add) }
+                    val waiting = db.downloads().pending().filter { it.status == STATUS_QUEUED || it.id in activeJobs }.mapTo(HashSet()) { SongList.key(it.source, it.title, it.artist) }
+                    val missing = songs.filter { it.key !in owned }
+                    wanted = missing.filter { it.key !in waiting }
+                    if (missing.size < songs.size) note.append(" · ${songs.size - missing.size} already in your library")
+                    if (wanted.size < missing.size) note.append(" · ${missing.size - wanted.size} already waiting")
+                }
+                val items = wanted.map { e -> (e as? SongList.Entry.Song).let { LinkResolver.Item(e.source, it?.title, it?.artist) } }
+                // All or nothing: a list cut off half way would look complete.
+                db.withTransaction {
+                    // Done from the start: the row only tells what became of the list, and must never be run as a search.
+                    val row = DownloadJobEntity(source = "a pasted list", title = "Pasted list", artist = null, backend = backend.name, status = STATUS_DONE, createdAt = System.currentTimeMillis())
+                    expandIntoJobs(row.copy(id = db.downloads().insert(row)), backend, LinkResolver.Result.Expanded(items, note.toString(), playlistName))
+                }
+            }
+            pump()
+        }
+    }
+
     fun retry(jobId: Long) {
         graph.appScope.launch {
             val j = db.downloads().byId(jobId) ?: return@launch
@@ -162,9 +197,12 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
     /** "Download anyway" on a job that ended because the song was already in the library. */
     fun downloadAnyway(jobId: Long) { again += jobId; retry(jobId) }
 
+    private suspend fun ownedMusic(): List<TrackEntity> =
+        db.tracks().allIncludingMissing().filter { t -> !t.missing && t.kind != TrackEntity.KIND_STATION && (t.path == null || File(t.path).exists()) }
+
     /** The library's own copy of a song about to be downloaded, if its file is really there. */
     private suspend fun findCopy(song: Duplicates.Owned): TrackEntity? {
-        val tracks = db.tracks().allIncludingMissing().filter { t -> !t.missing && t.kind != TrackEntity.KIND_STATION && (t.path == null || File(t.path).exists()) }
+        val tracks = ownedMusic()
         val hit = Duplicates.find(song, tracks.map { it.asOwned() }) ?: return null
         return tracks.first { it.id == hit.id }
     }

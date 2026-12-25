@@ -11,6 +11,9 @@ so keep them short and written for the person holding the phone.
   queue says when it tries again, and carries on by itself when you switch between Wi-Fi and mobile
   data. *Try now* sends one attempt right away.
 - Playing a song from the feed and downloading it asks YouTube once instead of twice.
+- **Paste a list of songs** (Downloads). One song per line, *Artist - Title* or a link, and CUEd
+  downloads them all. You see how each line was read before anything starts, and a playlist name puts
+  the songs in a playlist in the same order.
 - Songs from videos marked "made for kids" can't be downloaded for now.
 
 ## 0.3.6

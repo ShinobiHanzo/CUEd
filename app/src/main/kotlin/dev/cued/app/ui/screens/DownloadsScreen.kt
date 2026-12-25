@@ -46,6 +46,7 @@ import dev.cued.app.data.DownloadBackend
 import dev.cued.app.download.DownloadManager
 import dev.cued.app.ui.DownloadViewModel
 import dev.cued.app.ui.components.EmptyHint
+import dev.cued.app.ui.components.PasteListSheet
 import dev.cued.app.ui.components.SectionHeader
 import dev.cued.app.ui.theme.Muted
 import dev.cued.app.ui.theme.Teal
@@ -70,6 +71,13 @@ fun DownloadsScreen(vm: DownloadViewModel, initialSource: String? = null, onSour
     var companionUrl by remember(settings.companionUrl) { mutableStateOf(settings.companionUrl) }
     var pingResult by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    var pasting by remember { mutableStateOf(false) }
+    var pasted by remember { mutableStateOf("") }
+    if (pasting) PasteListSheet(
+        text = pasted, onTextChange = { pasted = it },
+        onDownload = { songs, playlist -> vm.enqueueList(songs, playlist); pasting = false; pasted = "" },
+        onDismiss = { pasting = false },
+    )
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
@@ -95,6 +103,7 @@ fun DownloadsScreen(vm: DownloadViewModel, initialSource: String? = null, onSour
                     Icon(Icons.Default.Download, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Queue")
                 }
             }
+            TextButton(onClick = { pasting = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Paste a list of songs") }
         }
         item {
             // Termux and the companion are developer-mode backends (Settings → Developer mode). Off: built-in only, no chooser.
