@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,11 +72,15 @@ fun DownloadsScreen(vm: DownloadViewModel, initialSource: String? = null, onSour
     var companionUrl by remember(settings.companionUrl) { mutableStateOf(settings.companionUrl) }
     var pingResult by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    var pasting by remember { mutableStateOf(false) }
-    var pasted by remember { mutableStateOf("") }
+    var pasting by rememberSaveable { mutableStateOf(false) }
+    var pasted by rememberSaveable { mutableStateOf("") }
+    var pastedTitleFirst by rememberSaveable { mutableStateOf(false) }
+    var pastedPlaylist by rememberSaveable { mutableStateOf("") }
     if (pasting) PasteListSheet(
         text = pasted, onTextChange = { pasted = it },
-        onDownload = { songs, playlist -> vm.enqueueList(songs, playlist); pasting = false; pasted = "" },
+        titleFirst = pastedTitleFirst, onTitleFirstChange = { pastedTitleFirst = it },
+        playlist = pastedPlaylist, onPlaylistChange = { pastedPlaylist = it },
+        onDownload = { songs, playlist -> vm.enqueueList(songs, playlist); pasting = false; pasted = ""; pastedTitleFirst = false; pastedPlaylist = "" },
         onDismiss = { pasting = false },
     )
 

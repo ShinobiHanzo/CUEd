@@ -113,4 +113,36 @@ class SongListTest {
         val got = songs((1..1000).joinToString("\n") { "$it. Artist $it - Song $it" })
         assertEquals((1..1000).map { "Artist $it" to "Song $it" }, got)
     }
+
+    @Test fun `one odd line does not stop the numbers of the others from being dropped`() {
+        val want = listOf("Daft Punk" to "One More Time", "Zero 7" to "Passing By")
+        val gap = SongList.parse("1 Daft Punk - One More Time\n2 Stand by Me\n3 Zero 7 - Passing By")
+        assertEquals(want, gap.entries.map { (it as Song).artist to it.title }); assertEquals(1, gap.unreadable.size)
+        for (link in listOf("https://youtu.be/vx6p53IIcxU\n2", "2 https://youtu.be/vx6p53IIcxU\n3"))
+            assertEquals(want, SongList.parse("1 Daft Punk - One More Time\n$link Zero 7 - Passing By").entries.filterIsInstance<Song>().map { it.artist to it.title })
+    }
+
+    @Test fun `the heading of a table is not a song`() {
+        val p = SongList.parse("#\tArtist\tTitle\tTime\n1\tJay-Z\t99 Problems\t3:55\n2\ta-ha\tTake On Me\t3:45")
+        assertEquals(listOf<SongList.Entry>(Song("Jay-Z", "99 Problems"), Song("a-ha", "Take On Me")), p.entries)
+        assertEquals(1, p.unreadable.size)
+    }
+
+    @Test fun `an album's track list has no artists, so its numbers are not taken for them`() {
+        val p = SongList.parse("01 - One More Time\n02 - Aerodynamic")
+        assertTrue(p.entries.isEmpty()); assertEquals(2, p.unreadable.size)
+    }
+
+    @Test fun `quotes around each name go and apostrophes stay single`() {
+        assertEquals(listOf("Daft Punk" to "One More Time"), songs("\"Daft Punk\" - \"One More Time\""))
+        assertEquals(listOf("Mark Ronson" to "Feelin’"), songs("Mark Ronson - Feelin’"))
+        assertEquals(listOf("Mark Ronson" to "Feelin'"), songs("Mark Ronson - Feelin' (Official Video)"))
+        assertEquals(listOf("Fleetwood Mac" to "Don't Stop"), songs("Fleetwood Mac - 'Don't Stop'"))
+    }
+
+    @Test fun `a dash before the length goes with it`() =
+        assertEquals(listOf("Daft Punk" to "One More Time", "Zero 7" to "Passing By"), songs("Daft Punk - One More Time - 5:20\nZero 7 - Passing By - 4:33"))
+
+    @Test fun `two links on one line are two songs`() =
+        assertEquals(2, SongList.parse("https://youtu.be/vx6p53IIcxU https://open.spotify.com/track/abc123").entries.size)
 }

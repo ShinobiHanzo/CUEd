@@ -39,7 +39,7 @@ object SongList {
 
     /** [titleFirst] reads "Title - Artist" instead of "Artist - Title". */
     fun parse(text: String, titleFirst: Boolean = false): Parsed {
-        val lines = text.lines().map(::tidy).filter { it.isNotEmpty() }
+        val lines = text.lines().map(::tidy).filter { it.isNotEmpty() }.flatMap { l -> URL.findAll(l).map { it.value }.toList().takeIf { it.size > 1 } ?: listOf(l) }
         val plain = withoutLengths(withoutCount(lines.map { if (SourceLinks.extractUrl(it) != null) it else unquote(withoutFront(it)) }))
         val entries = LinkedHashMap<String, Entry>()
         val unreadable = ArrayList<Unreadable>()
@@ -55,6 +55,7 @@ object SongList {
         return Parsed(entries.values.toList(), unreadable, repeats)
     }
 
+    private val URL = Regex("""https?://\S+""")
     private val INVISIBLE = Regex("[\\u200B-\\u200F\\u2060\\uFEFF]")
     private val SPACES = Regex("[ \\u00A0\\u2000-\\u200A\\u202F\\u3000]+")
 
@@ -73,22 +74,26 @@ object SongList {
     private val COUNT = Regex("""^(\d{1,4})(?:[.)]\s*|\s+[-–—]\s+|\s+)(?=\S)""")
 
     /**
-     * "1 Daft Punk - …" is numbered, "50 Cent - …" is not. A bare number is only
-     * taken for numbering when every song has one and they count up from 1.
+     * "1 Daft Punk - …" is numbered, "50 Cent - …" is not. Bare numbers are only taken for numbering
+     * when they count up from 1 and no song after the first goes without. A line that does not count
+     * (a heading above, a link between) may stand in the middle, with or without using up a number.
      */
     private fun withoutCount(lines: List<String>): List<String> {
-        val songs = lines.filter { SourceLinks.extractUrl(it) == null && separatorIn(it, false) != null }
-        if (songs.size < 2) return lines
-        for ((i, s) in songs.withIndex()) {
-            val m = COUNT.find(s) ?: return lines
-            if (m.groupValues[1].toInt() != i + 1 || separatorIn(s.substring(m.range.last + 1), false) == null) return lines
+        val numbers = lines.map { COUNT.find(it)?.groupValues?.get(1)?.toInt() }
+        val start = numbers.indexOfFirst { it != null }
+        if (start < 0 || numbers[start] != 1 || numbers.count { it != null } < 2) return lines
+        var last = start
+        for (i in start + 1 until lines.size) {
+            val n = numbers[i]
+            if (n == null) { if (SourceLinks.extractUrl(lines[i]) == null && separatorIn(lines[i], false) != null) return lines else continue }
+            if (n != numbers[last]!! + 1 && n != numbers[last]!! + i - last) return lines
+            last = i
         }
-        val numbered = songs.toSet()
-        return lines.map { if (it in numbered) it.replaceFirst(COUNT, "") else it }
+        return lines.map { it.replaceFirst(COUNT, "") }
     }
 
-    private val LENGTH_IN_BRACKETS = Regex("""\s*[\[(]$TIME[\])]$""")
-    private val LENGTH = Regex("""\s+$TIME$""")
+    private val LENGTH_IN_BRACKETS = Regex("""\s*(?:\s[-–—]\s+)?[\[(]$TIME[\])]$""")
+    private val LENGTH = Regex("""\s+(?:[-–—]\s+)?$TIME$""")
 
     /** Song lengths at the end; without brackets only when every song has one, as a title can end in a time too. */
     private fun withoutLengths(lines: List<String>): List<String> {
@@ -106,8 +111,12 @@ object SongList {
         if (titleFirst && '\t' !in line) at.lastOrNull() else at.firstOrNull()
     }
 
+    /** The names of table columns, for telling the heading of a pasted table from its songs. */
+    private val HEADINGS = setOf("", "#", "no", "no.", "nr", "artist", "artists", "title", "song", "track", "name", "album", "genre", "year", "date added", "length", "time", "duration")
+
     private fun songIn(line: String, titleFirst: Boolean): Entry.Song? {
         val at = separatorIn(line, titleFirst) ?: return null
+        if ('\t' in line && line.split('\t').all { it.trim().lowercase() in HEADINGS }) return null
         val first = line.substring(0, at.first)
         // Columns after the second are album, length and the like.
         val second = line.substring(at.last + 1).let { if ('\t' in line) it.substringBefore('\t') else it }
@@ -118,13 +127,13 @@ object SongList {
 
     /** The video labels go; [TitleClean] also takes a closing apostrophe, which belongs to the title here ("Feelin'"). */
     private fun cleanTitle(title: String): String {
-        val end = title.lastOrNull()?.takeIf { it == '\'' || it == '’' }
-        return TitleClean.clean(title).let { if (end != null && it.isNotEmpty()) "$it$end" else it }
+        val s = TitleClean.clean(title)
+        return if (s.isNotEmpty() && title.startsWith("$s'")) "$s'" else s
     }
 
     /** Quotes around the whole text, never a single one inside it. */
     private fun unquote(s: String): String =
-        if (s.length > 2 && (s.first() to s.last()) in listOf('"' to '"', '“' to '”', '\'' to '\'', '‘' to '’')) s.substring(1, s.length - 1).trim() else s
+        if (s.length > 2 && (s.first() to s.last()) in listOf('"' to '"', '“' to '”', '\'' to '\'', '‘' to '’')) s.substring(1, s.length - 1).trim().takeIf { s.first() !in it && s.last() !in it } ?: s else s
 
     /** A link to one song, or to a page the app can still look up; collections have the link box for that. */
     private fun entryOf(link: SourceLinks.ParsedLink): Entry.Link? {

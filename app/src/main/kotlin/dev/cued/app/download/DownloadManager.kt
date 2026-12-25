@@ -363,7 +363,9 @@ class DownloadManager(private val context: Context, private val graph: Graph) {
         var base = 0
         if (name != null) {
             playlistId = db.playlists().byName(name)?.id ?: graph.library.createPlaylist(name, "Rebuilt from ${parent.source}")
-            base = (db.playlists().rows(playlistId).maxOfOrNull { it.position } ?: -1) + 1
+            // Songs still on their way to this playlist have their slots already.
+            val taken = db.playlists().rows(playlistId).map { it.position } + db.downloads().pending().filter { it.playlistId == playlistId }.map { it.playlistPosition }
+            base = (taken.maxOrNull() ?: -1) + 1
         }
         var alreadyHave = 0
         for ((i, item) in expanded.items.withIndex()) {

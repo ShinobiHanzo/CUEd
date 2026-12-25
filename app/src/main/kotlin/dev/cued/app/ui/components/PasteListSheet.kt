@@ -19,10 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -34,14 +31,17 @@ import kotlinx.coroutines.withContext
 
 /**
  * Many songs in one go: paste a list, see how every line was read, then queue.
- * [text] is held by the caller so closing the sheet by accident loses nothing.
+ * Everything typed is held by the caller, so closing the sheet by accident loses nothing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PasteListSheet(text: String, onTextChange: (String) -> Unit, onDownload: (List<SongList.Entry>, String?) -> Unit, onDismiss: () -> Unit) {
+fun PasteListSheet(
+    text: String, onTextChange: (String) -> Unit,
+    titleFirst: Boolean, onTitleFirstChange: (Boolean) -> Unit,
+    playlist: String, onPlaylistChange: (String) -> Unit,
+    onDownload: (List<SongList.Entry>, String?) -> Unit, onDismiss: () -> Unit,
+) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var titleFirst by remember { mutableStateOf(false) }
-    var playlist by remember { mutableStateOf("") }
     val list by produceState(SongList.Parsed(emptyList(), emptyList(), 0), text, titleFirst) {
         value = withContext(Dispatchers.Default) { SongList.parse(text, titleFirst) }
     }
@@ -58,14 +58,14 @@ fun PasteListSheet(text: String, onTextChange: (String) -> Unit, onDownload: (Li
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
-                        value = playlist, onValueChange = { playlist = it }, singleLine = true,
+                        value = playlist, onValueChange = onPlaylistChange, singleLine = true,
                         label = { Text("Playlist name (optional)") },
                         supportingText = { Text("Puts the songs in a playlist, in this order. A playlist that already has this name gets them added.") },
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(summary(list), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                        FilterChip(selected = titleFirst, onClick = { titleFirst = !titleFirst }, label = { Text("Title comes first") })
+                        FilterChip(selected = titleFirst, onClick = { onTitleFirstChange(!titleFirst) }, label = { Text("Title comes first") })
                     }
                 }
                 items(list.unreadable) { u ->
