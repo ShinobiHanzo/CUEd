@@ -128,9 +128,9 @@ class NativeDownloader(private val context: Context, spotifyClientId: String?, s
         val coverUrls = ArrayList<String>()
         meta?.coverUrl?.let { coverUrls += it }
         val missing = album.isNullOrBlank() || year.isNullOrBlank() || (trackNumber ?: 0) == 0
-        if (enrichOnline && missing) runCatching { musicBrainz.lookup(artists.first(), title) }
+        if (enrichOnline && missing) runCatching { musicBrainz.lookup(artists.first(), title, seconds) }
             .onFailure { DebugLog.w(TAG, "MusicBrainz lookup failed", it) }.getOrNull()?.let { r ->
-                DebugLog.d(TAG, "MusicBrainz: ${r.artist} - ${r.title} on \"${r.album}\" (${r.year}, #${r.trackNo}, score ${r.score})")
+                DebugLog.d(TAG, "MusicBrainz: ${r.artist} - ${r.title} on ${r.album?.let { "\"$it\"" } ?: "no album that fits"} (${r.year}, #${r.trackNo}, score ${r.score})")
                 if (SongNames.mayCorrect(names, seconds, r.title, r.lengthMs)) { title = r.title; artists = Recording.splitArtists(r.artist).ifEmpty { artists } }
                 if (album.isNullOrBlank()) { album = r.album; if (albumArtist.isNullOrBlank()) albumArtist = r.albumArtist }
                 if (year.isNullOrBlank() && r.year > 0) year = r.year.toString()

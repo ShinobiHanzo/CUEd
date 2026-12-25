@@ -2,6 +2,7 @@ package dev.cued.app.genre
 
 import dev.cued.core.feed.ReleaseFeed
 import dev.cued.core.genre.GenreNormalizer
+import dev.cued.core.library.AlbumChoice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -39,7 +40,7 @@ class MusicBrainzClient(private val userAgent: String) {
         @SerialName("artist-credit") val artistCredit: List<Credit> = emptyList(),
     )
     @Serializable private data class RecordingWithReleases(
-        val id: String, val score: Int = 0, val title: String = "", val length: Long? = null,
+        val id: String, val score: Int = 0, val title: String = "", val length: Long? = null, val disambiguation: String = "",
         @SerialName("artist-credit") val artistCredit: List<Credit> = emptyList(),
         val releases: List<ReleaseRef> = emptyList(),
     )
@@ -58,31 +59,44 @@ class MusicBrainzClient(private val userAgent: String) {
     }
 
     /**
-     * Best official album release for a recording, so a YouTube download can
-     * carry a real album, year and track number instead of the folder name.
+     * The album, year and track number for a song, so a YouTube download can carry real ones instead
+     * of the folder name. [durationSec] is the length of the file: it tells the album version from
+     * live takes and edits. Which release wins is up to [AlbumChoice]; when none fits, the album stays null.
      */
-    suspend fun lookup(artist: String, title: String): Release? = withContext(Dispatchers.IO) {
+    suspend fun lookup(artist: String, title: String, durationSec: Int? = null): Release? = withContext(Dispatchers.IO) {
         val q = "recording:\"${esc(title)}\" AND artist:\"${esc(artist)}\""
-        val search = get("$BASE/recording?query=${enc(q)}&fmt=json&limit=5")?.let { runCatching { json.decodeFromString<SearchWithReleases>(it) }.getOrNull() } ?: return@withContext null
-        val rec = search.recordings.filter { it.score >= 85 }.maxByOrNull { it.score } ?: return@withContext null
-        val credited = rec.artistCredit.joinToString(", ") { it.artist.name }.ifBlank { artist }
-        // Prefer official studio albums, then EPs and singles; earliest date wins among equals.
-        fun rank(r: ReleaseRef): Int {
-            val t = r.releaseGroup?.primaryType?.lowercase()
-            val secondary = r.releaseGroup?.secondaryTypes?.map { it.lowercase() }.orEmpty()
-            var s = when (t) { "album" -> 0; "ep" -> 2; "single" -> 3; else -> 5 }
-            if (secondary.any { it in setOf("compilation", "live", "remix", "soundtrack", "dj-mix") }) s += 4
-            if (r.status?.equals("Official", true) != true) s += 3
-            return s
-        }
-        val rel = rec.releases.sortedWith(compareBy<ReleaseRef> { rank(it) }.thenBy { it.date ?: "9999" }).firstOrNull()
+        // A much-taped band has hundreds of live recordings of one song, enough to crowd the studio one out:
+        // ask for officially released ones of the right length first, and for everything only if that finds no album.
+        val length = durationSec?.takeIf { it > 0 }?.let { " AND dur:[${(it - NEAR_SEC).coerceAtLeast(0) * 1000L} TO ${(it + NEAR_SEC) * 1000L}]" }.orEmpty()
+        val narrow = choose(title, durationSec, recordings("$q AND status:official$length", 25))
+        val pick = narrow?.takeIf { it.release != null } ?: choose(title, durationSec, recordings(q, 50)) ?: narrow ?: return@withContext null
+        val rec = pick.recording
+        val rel = pick.release
+        val from = rec.artistCredit.joinToString(", ") { it.artist.name }.ifBlank { artist }
         val year = rel?.date?.take(4)?.toIntOrNull() ?: 0
         val trackNo = rel?.media?.firstOrNull()?.track?.firstOrNull()?.number?.toIntOrNull() ?: 0
         Release(
-            title = rec.title.ifBlank { title }, artist = credited, album = rel?.title, albumArtist = rel?.artistCredit?.joinToString(", ") { it.artist.name }?.ifBlank { null } ?: credited,
+            title = rec.title.ifBlank { title }, artist = from, album = rel?.title, albumArtist = rel?.artistCredit?.joinToString(", ") { it.artist.name }?.ifBlank { null } ?: from,
             year = year, trackNo = trackNo, releaseId = rel?.id, releaseGroupId = rel?.releaseGroup?.id, score = rec.score, lengthMs = rec.length,
         )
     }
+
+    /** [release] is null when the song is known but no release of it fits. */
+    private class Chosen(val recording: RecordingWithReleases, val release: ReleaseRef?)
+
+    private fun recordings(query: String, limit: Int): List<RecordingWithReleases> =
+        get("$BASE/recording?query=${enc(query)}&fmt=json&limit=$limit")?.let { runCatching { json.decodeFromString<SearchWithReleases>(it) }.getOrNull() }?.recordings.orEmpty()
+
+    private fun choose(title: String, durationSec: Int?, found: List<RecordingWithReleases>): Chosen? {
+        val takes = found.map { r ->
+            r to AlbumChoice.Take(r.title, r.length?.let { (it / 1000).toInt() }, r.disambiguation, r.score, r.releases.map { e ->
+                AlbumChoice.Edition(e.title, e.status, e.releaseGroup?.primaryType, e.releaseGroup?.secondaryTypes.orEmpty(), e.date, e)
+            })
+        }
+        val pick = AlbumChoice.pick(title, durationSec, takes.map { it.second }) ?: return null
+        return Chosen(takes.first { it.second === pick.take }.first, pick.edition?.item)
+    }
+
     @Serializable private data class Artist(val genres: List<Named> = emptyList(), val tags: List<Named> = emptyList())
 
     /** Normalised genre labels for the track, best first; empty if MusicBrainz has nothing. */
@@ -212,6 +226,8 @@ class MusicBrainzClient(private val userAgent: String) {
     companion object {
         const val BASE = "https://musicbrainz.org/ws/2"
         const val RATE_MS = 1_100L
+        /** How far MusicBrainz and YouTube may disagree on a length before a search leaves a recording out. */
+        private const val NEAR_SEC = 5
         private val LOCK = Any()
         @Volatile private var lastRequestAt = 0L
     }

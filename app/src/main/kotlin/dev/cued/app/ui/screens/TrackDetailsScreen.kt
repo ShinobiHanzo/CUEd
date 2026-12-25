@@ -174,9 +174,9 @@ fun TrackDetailsScreen(vm: LibraryViewModel, trackId: Long, onBack: () -> Unit, 
                 OutlinedButton(onClick = {
                     busy = "Asking MusicBrainz…"
                     scope.launch {
-                        val r = files.lookup(artist, title)
+                        val r = files.lookup(artist, title, track)
                         if (r == null) status = "MusicBrainz has no confident match for \"$artist - $title\""
-                        else { title = r.title; artist = r.artist; r.album?.let { album = it }; r.albumArtist?.let { albumArtist = it }; if (r.trackNo > 0) trackNo = r.trackNo.toString(); if (r.year > 0) year = r.year.toString(); status = "Filled from MusicBrainz (match ${r.score}%). Check it, then write." }
+                        else { title = r.title; artist = r.artist; r.album?.let { album = it }; r.albumArtist?.let { albumArtist = it }; if (r.trackNo > 0) trackNo = r.trackNo.toString(); if (r.year > 0) year = r.year.toString(); status = if (r.album == null) "MusicBrainz knows the song but no album that fits; the album is left as it was." else "Filled from MusicBrainz (match ${r.score}%). Check it, then write." }
                         busy = null
                     }
                 }, enabled = busy == null) { Text("Look up online") }

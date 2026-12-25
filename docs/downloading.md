@@ -24,7 +24,9 @@ spotdl's pipeline rebuilt in Kotlin inside the app, no Python:
 the song (release feed, Deezer list, a share from another phone); the artist of the YouTube Music
 result; the credits YouTube writes under label uploads; "Artist - Title" in the video title; and only
 then the channel. Placeholder channels such as *Release* or *Various Artists* are never used.
-MusicBrainz fills blanks, and may correct a name only when it was a guess from the channel and the
+MusicBrainz fills blanks (album, year, track number): it lists every taped concert as a recording of its
+own, so CUEd compares them all, takes the one with the song's length, and never files a studio song under a
+live or bootleg release. With no release that fits, the album stays empty. It may correct a name only when it was a guess from the channel and the
 title and length agree. The rules are in `core/download/SongNames.kt`.
 
 **Doubles.** A song that is waiting or running is not queued again, and a job stops before fetching

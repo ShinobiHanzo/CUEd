@@ -84,7 +84,7 @@ class TrackFile(private val context: Context, private val userAgent: String) {
                 else -> {}
             }
         }
-        if (allowOnline) runCatching { MusicBrainzClient(userAgent).lookup(artist, title) }.getOrNull()?.let { urls += it.coverUrls }
+        if (allowOnline) runCatching { MusicBrainzClient(userAgent).lookup(artist, title, seconds(track)) }.getOrNull()?.let { urls += it.coverUrls }
         if (urls.isEmpty() && allowOnline) runCatching {
             // Last resort: the top YouTube Music hit's thumbnail.
             YouTubeSource().search("$artist $title", 1).firstOrNull()?.let { c -> SourceLinks.parse(c.id)?.id?.let { urls += CoverFinder.youtubeCandidates(it) } }
@@ -92,7 +92,9 @@ class TrackFile(private val context: Context, private val userAgent: String) {
         CoverFinder.fetchFirst(urls)
     }
 
-    suspend fun lookup(artist: String, title: String): MusicBrainzClient.Release? = runCatching { MusicBrainzClient(userAgent).lookup(artist, title) }.getOrNull()
+    suspend fun lookup(artist: String, title: String, track: TrackEntity? = null): MusicBrainzClient.Release? = runCatching { MusicBrainzClient(userAgent).lookup(artist, title, track?.let(::seconds)) }.getOrNull()
+
+    private fun seconds(track: TrackEntity): Int? = (track.durationMs / 1000).toInt().takeIf { it > 0 }
 
     /**
      * Rewrites the file's tags. [cover] null keeps whatever picture the file already has.
