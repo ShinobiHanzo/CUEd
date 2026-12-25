@@ -10,6 +10,9 @@ so keep them short and written for the person holding the phone.
 - **A refused download waits instead of failing.** If YouTube still turns your network away, the
   queue says when it tries again, and carries on by itself when you switch between Wi-Fi and mobile
   data. *Try now* sends one attempt right away.
+- **Songs land on their real album.** A studio song is no longer filed under a bootleg or live
+  recording of it ("2004-04-21: Debaser, Stockholm"). If no album fits, it stays empty. To correct a
+  song you already have: song details → *Look up online* → *Write to file*.
 - Playing a song from the feed and downloading it asks YouTube once instead of twice.
 - **Paste a list of songs** (Downloads). One song per line, *Artist - Title* or a link, and CUEd
   downloads them all. You see how each line was read before anything starts, and a playlist name puts
